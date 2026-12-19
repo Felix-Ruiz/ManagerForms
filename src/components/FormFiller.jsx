@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -11,6 +11,10 @@ import {
   MessageSquare,
   Sparkles,
   User,
+  AlertTriangle,
+  FileClock,
+  Trash2,
+  X,
 } from 'lucide-react';
 import RoomSelector from './RoomSelector';
 import DatePickerField from './DatePickerField';
@@ -20,29 +24,135 @@ function autoResizeTextarea(e) {
   e.target.style.height = `${e.target.scrollHeight}px`;
 }
 
-export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownload }) {
-  const [headerValues, setHeaderValues] = useState(() => {
-    const initial = {};
-    (form.header_fields || []).forEach((f) => {
-      if (f.type === 'date') {
-        const now = new Date();
-        const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-          now.getDate()
-        ).padStart(2, '0')}`;
-        initial[f.id] = iso;
-      } else {
-        initial[f.id] = '';
-      }
-    });
-    return initial;
-  });
+export function getDraftKey(formId) {
+  return `managerforms_draft_${formId}`;
+}
 
+function buildInitialHeaderValues(form) {
+  const initial = {};
+  (form.header_fields || []).forEach((f) => {
+    if (f.type === 'date') {
+      const now = new Date();
+      const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+        now.getDate()
+      ).padStart(2, '0')}`;
+      initial[f.id] = iso;
+    } else {
+      initial[f.id] = '';
+    }
+  });
+  return initial;
+}
+
+export default function FormFiller({
+  form,
+  onBack,
+  onSaveSubmission,
+  onOpenDownload,
+  pendingNav,
+  onCompleteNav,
+  onCancelNav,
+}) {
+  const draftKey = getDraftKey(form.id);
+
+  const [headerValues, setHeaderValues] = useState(() => buildInitialHeaderValues(form));
   const [answers, setAnswers] = useState({});
   const [generalNotes, setGeneralNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [lastSavedSubmission, setLastSavedSubmission] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Estados de borrador y modales propios del sistema
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [draftSavedAt, setDraftSavedAt] = useState(null);
+  const [foundDraft, setFoundDraft] = useState(null);
+  const [exitModalOpen, setExitModalOpen] = useState(false);
+  const [exitTargetAction, setExitTargetAction] = useState(null); // 'back' | 'nav'
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+
+  const isRestoringRef = useRef(true);
+
+  // 1. Verificar si existe un borrador previo al abrir el formulario
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && (parsed.answers || parsed.generalNotes || parsed.headerValues)) {
+          setFoundDraft(parsed);
+        }
+      }
+    } catch {
+      // Ignorar si el borrador está corrupto
+    }
+    isRestoringRef.current = false;
+  }, [draftKey]);
+
+  // 2. Autoguardado automático en localStorage mientras el usuario diligencia
+  useEffect(() => {
+    if (isRestoringRef.current || !hasUnsavedChanges) return;
+
+    const timer = setTimeout(() => {
+      try {
+        const nowIso = new Date().toISOString();
+        localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            headerValues,
+            answers,
+            generalNotes,
+            updatedAt: nowIso,
+          })
+        );
+        setDraftSavedAt(nowIso);
+      } catch (err) {
+        console.error('Error guardando borrador automático:', err);
+      }
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [headerValues, answers, generalNotes, hasUnsavedChanges, draftKey]);
+
+  // 3. Interceptar navegación desde el menú superior de App.jsx
+  useEffect(() => {
+    if (!pendingNav) return;
+    if (hasUnsavedChanges) {
+      setExitTargetAction('nav');
+      setExitModalOpen(true);
+    } else {
+      onCompleteNav?.();
+    }
+  }, [pendingNav, hasUnsavedChanges, onCompleteNav]);
+
+  // 4. Interceptar botón Atrás del navegador / dispositivo móvil
+  useEffect(() => {
+    window.history.pushState({ managerformsForm: form.id }, '');
+
+    const handlePopState = () => {
+      if (hasUnsavedChanges) {
+        window.history.pushState({ managerformsForm: form.id }, '');
+        setExitTargetAction('back');
+        setExitModalOpen(true);
+      } else {
+        onBack();
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [hasUnsavedChanges, form.id, onBack]);
+
+  // 5. Respaldo si el usuario recarga o cierra la pestaña directamente
+  useEffect(() => {
+    const handleBeforeUnload = (e) => {
+      if (!hasUnsavedChanges) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedChanges]);
 
   // Cálculo de progreso
   const { totalItems, completedItems, progressPercent } = useMemo(() => {
@@ -66,7 +176,17 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
     };
   }, [form, answers]);
 
+  const markDirty = () => {
+    if (!hasUnsavedChanges) setHasUnsavedChanges(true);
+  };
+
+  const updateHeaderValue = (fieldId, val) => {
+    markDirty();
+    setHeaderValues((prev) => ({ ...prev, [fieldId]: val }));
+  };
+
   const updateCheckboxComment = (itemId, patch) => {
+    markDirty();
     setAnswers((prev) => ({
       ...prev,
       [itemId]: {
@@ -78,6 +198,7 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
   };
 
   const updateSimpleAnswer = (itemId, val) => {
+    markDirty();
     setAnswers((prev) => ({ ...prev, [itemId]: val }));
   };
 
@@ -85,6 +206,7 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
     const checkableItems = (section.items || []).filter((i) => i.type === 'checkbox_comment');
     if (checkableItems.length === 0) return;
 
+    markDirty();
     const allChecked = checkableItems.every((i) => answers[i.id]?.checked);
     setAnswers((prev) => {
       const next = { ...prev };
@@ -120,20 +242,96 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
     };
   };
 
-  const handleReset = () => {
-    if (!window.confirm('¿Deseas limpiar todas las respuestas de este formulario?')) return;
+  const clearDraftStorage = () => {
+    try {
+      localStorage.removeItem(draftKey);
+    } catch {
+      // Ignorar
+    }
+    setDraftSavedAt(null);
+  };
+
+  const handleRestoreDraft = () => {
+    if (!foundDraft) return;
+    if (foundDraft.headerValues) setHeaderValues(foundDraft.headerValues);
+    if (foundDraft.answers) setAnswers(foundDraft.answers);
+    if (foundDraft.generalNotes !== undefined) setGeneralNotes(foundDraft.generalNotes);
+    setDraftSavedAt(foundDraft.updatedAt || null);
+    setHasUnsavedChanges(true);
+    setFoundDraft(null);
+  };
+
+  const handleDiscardFoundDraft = () => {
+    clearDraftStorage();
+    setFoundDraft(null);
+  };
+
+  const handleConfirmReset = () => {
+    setHeaderValues(buildInitialHeaderValues(form));
     setAnswers({});
     setGeneralNotes('');
     setLastSavedSubmission(null);
     setSavedNotice(false);
     setErrorMsg('');
+    setHasUnsavedChanges(false);
+    clearDraftStorage();
+    setResetModalOpen(false);
+  };
+
+  const handleRequestBack = () => {
+    if (hasUnsavedChanges) {
+      setExitTargetAction('back');
+      setExitModalOpen(true);
+    } else {
+      onBack();
+    }
+  };
+
+  const executePendingExit = () => {
+    setExitModalOpen(false);
+    if (exitTargetAction === 'nav') {
+      onCompleteNav?.();
+    } else {
+      onBack();
+    }
+  };
+
+  const handleSaveDraftAndExit = () => {
+    try {
+      localStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          headerValues,
+          answers,
+          generalNotes,
+          updatedAt: new Date().toISOString(),
+        })
+      );
+    } catch {
+      // Ignorar
+    }
+    setHasUnsavedChanges(false);
+    executePendingExit();
+  };
+
+  const handleDiscardAndExit = () => {
+    clearDraftStorage();
+    setHasUnsavedChanges(false);
+    executePendingExit();
+  };
+
+  const handleCancelExit = () => {
+    setExitModalOpen(false);
+    if (exitTargetAction === 'nav') {
+      onCancelNav?.();
+    }
+    setExitTargetAction(null);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
 
-    // Validar campos obligatorios de cabecera
     for (const field of form.header_fields || []) {
       if (field.required && !String(headerValues[field.id] || '').trim()) {
         setErrorMsg(`Por favor completa el campo "${field.label}" antes de guardar.`);
@@ -147,6 +345,8 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
       const submission = buildCurrentSubmission();
       await onSaveSubmission(submission);
       setLastSavedSubmission(submission);
+      setHasUnsavedChanges(false);
+      clearDraftStorage();
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 3500);
     } finally {
@@ -165,7 +365,7 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6 no-print">
         <button
           type="button"
-          onClick={onBack}
+          onClick={handleRequestBack}
           className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:border-slate-300 shadow-sm transition-all"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -173,9 +373,20 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
+          {draftSavedAt && hasUnsavedChanges && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-orange-700 bg-orange-50 border border-orange-200">
+              <FileClock className="w-3.5 h-3.5" />
+              Borrador guardado{' '}
+              {new Date(draftSavedAt).toLocaleTimeString('es-CO', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+          )}
+
           <button
             type="button"
-            onClick={handleReset}
+            onClick={() => setResetModalOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-rose-600 bg-white border border-slate-200 hover:border-rose-200 transition-all"
           >
             <RotateCcw className="w-4 h-4" />
@@ -198,13 +409,13 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
         onSubmit={handleSubmit}
         className="bg-white rounded-3xl shadow-xl shadow-slate-200/60 border border-slate-200/80 overflow-hidden"
       >
-        {/* Cabecera estilo editorial/hotelero de alto nivel */}
+        {/* Cabecera estilo editorial/hotelero con acento naranja IHG */}
         <div className="relative bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 text-white px-6 sm:px-10 py-8">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
             <div>
               {form.subtitle && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider uppercase bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 mb-3">
-                  <Sparkles className="w-3.5 h-3.5" />
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider uppercase bg-orange-500/20 text-orange-300 border border-orange-400/35 mb-3">
+                  <Sparkles className="w-3.5 h-3.5 text-orange-400" />
                   {form.subtitle}
                 </span>
               )}
@@ -218,13 +429,13 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
 
             {/* Indicador de progreso */}
             <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4 min-w-[200px] shrink-0">
-              <div className="flex items-center justify-between text-xs font-semibold text-indigo-100 mb-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-orange-100 mb-2">
                 <span>Progreso de verificación</span>
                 <span className="text-white font-bold">{progressPercent}%</span>
               </div>
               <div className="w-full h-2 bg-slate-900/50 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-emerald-400 to-teal-300 rounded-full transition-all duration-300"
+                  className="h-full bg-gradient-to-r from-orange-400 to-emerald-400 rounded-full transition-all duration-300"
                   style={{ width: `${progressPercent}%` }}
                 />
               </div>
@@ -251,24 +462,20 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
                 <div key={field.id} className={isFullWidth ? 'md:col-span-2' : ''}>
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
                     {field.label}
-                    {field.required && <span className="text-rose-500 ml-1">*</span>}
+                    {field.required && <span className="text-[#D9531E] ml-1">*</span>}
                   </label>
 
                   {field.type === 'room_selector' && (
                     <RoomSelector
                       value={headerValues[field.id] || ''}
-                      onChange={(val) =>
-                        setHeaderValues((prev) => ({ ...prev, [field.id]: val }))
-                      }
+                      onChange={(val) => updateHeaderValue(field.id, val)}
                     />
                   )}
 
                   {field.type === 'date' && (
                     <DatePickerField
                       value={headerValues[field.id] || ''}
-                      onChange={(val) =>
-                        setHeaderValues((prev) => ({ ...prev, [field.id]: val }))
-                      }
+                      onChange={(val) => updateHeaderValue(field.id, val)}
                       placeholder={field.placeholder}
                     />
                   )}
@@ -279,9 +486,7 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
                       <input
                         type="text"
                         value={headerValues[field.id] || ''}
-                        onChange={(e) =>
-                          setHeaderValues((prev) => ({ ...prev, [field.id]: e.target.value }))
-                        }
+                        onChange={(e) => updateHeaderValue(field.id, e.target.value)}
                         placeholder={field.placeholder || `Ingresa ${field.label.toLowerCase()}`}
                         className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 font-medium placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all"
                       />
@@ -291,9 +496,7 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
                   {field.type === 'select' && (
                     <select
                       value={headerValues[field.id] || ''}
-                      onChange={(e) =>
-                        setHeaderValues((prev) => ({ ...prev, [field.id]: e.target.value }))
-                      }
+                      onChange={(e) => updateHeaderValue(field.id, e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 font-medium focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                     >
                       <option value="">Seleccionar...</option>
@@ -310,11 +513,11 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
           </div>
         </div>
 
-        {/* Nota de criterio de verificación */}
+        {/* Nota de criterio de verificación con acento naranja del documento */}
         {form.column_header_note && (
-          <div className="px-6 sm:px-10 py-3 bg-indigo-50/60 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-indigo-900">
-            <span>Elementos / Área</span>
-            <span className="text-indigo-700">{form.column_header_note}</span>
+          <div className="px-6 sm:px-10 py-3 bg-orange-50/80 border-b border-orange-200/80 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+            <span className="text-[#D9531E] uppercase tracking-wide">Elementos / Área</span>
+            <span className="text-orange-800">{form.column_header_note}</span>
           </div>
         )}
 
@@ -333,9 +536,9 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
                 key={section.id}
                 className="rounded-2xl border border-slate-200/90 overflow-hidden bg-white shadow-sm"
               >
-                {/* Encabezado de sección */}
-                <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="text-base font-extrabold text-slate-800 tracking-tight">
+                {/* Encabezado de sección en naranja IHG */}
+                <div className="px-5 py-3.5 bg-orange-50/40 border-b border-orange-100 flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-base font-extrabold text-[#D9531E] tracking-tight">
                     {section.title}
                   </h2>
                   {checkableItems.length > 0 && (
@@ -345,7 +548,7 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all no-print ${
                         allChecked
                           ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                          : 'bg-white text-slate-600 border border-slate-200 hover:border-indigo-300 hover:text-indigo-700'
+                          : 'bg-white text-slate-600 border border-slate-200 hover:border-orange-300 hover:text-[#D9531E]'
                       }`}
                     >
                       <CheckCheck className="w-3.5 h-3.5" />
@@ -370,7 +573,6 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
                       >
                         {item.type === 'checkbox_comment' && (
                           <div className="flex flex-col lg:flex-row lg:items-start gap-3.5">
-                            {/* Casilla + Etiqueta */}
                             <label className="flex items-start gap-3.5 lg:w-[46%] cursor-pointer select-none pt-1">
                               <button
                                 type="button"
@@ -382,7 +584,7 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
                                 className={`mt-0.5 w-6 h-6 rounded-lg border-2 flex items-center justify-center shrink-0 transition-all ${
                                   ans?.checked
                                     ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm shadow-emerald-600/30'
-                                    : 'bg-white border-slate-300 hover:border-indigo-500'
+                                    : 'bg-white border-slate-300 hover:border-[#D9531E]'
                                 }`}
                               >
                                 {ans?.checked && <Check className="w-4 h-4 stroke-[3]" />}
@@ -396,7 +598,6 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
                               </span>
                             </label>
 
-                            {/* Espacio responsivo auto-expandible para comentarios */}
                             <div className="lg:w-[54%] relative">
                               <MessageSquare className="w-4 h-4 text-slate-300 absolute left-3 top-2.5 pointer-events-none" />
                               <textarea
@@ -563,17 +764,20 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
             );
           })}
 
-          {/* Notas generales */}
+          {/* Notas generales con etiqueta naranja IHG */}
           {form.include_general_notes && (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5">
-              <label className="block text-sm font-bold text-slate-800 mb-2">
+            <div className="rounded-2xl border border-orange-200/80 bg-orange-50/30 p-5">
+              <label className="block text-sm font-extrabold text-[#D9531E] mb-2">
                 {form.general_notes_label || 'Notas (incluir el incidente y la resolución)'}
               </label>
               <textarea
                 rows={3}
                 value={generalNotes}
                 onInput={autoResizeTextarea}
-                onChange={(e) => setGeneralNotes(e.target.value)}
+                onChange={(e) => {
+                  markDirty();
+                  setGeneralNotes(e.target.value);
+                }}
                 placeholder="Describe cualquier incidente encontrado y cómo fue resuelto..."
                 className="w-full px-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 resize-none overflow-hidden"
               />
@@ -629,6 +833,135 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
           </div>
         </div>
       </form>
+
+      {/* ================= MODAL 1: RECUPERAR BORRADOR ================= */}
+      {foundDraft && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="p-6">
+              <div className="w-12 h-12 rounded-2xl bg-orange-100 text-[#D9531E] flex items-center justify-center mb-4">
+                <FileClock className="w-6 h-6" />
+              </div>
+              <h3 className="text-lg font-extrabold text-slate-900">
+                Borrador encontrado
+              </h3>
+              <p className="text-sm text-slate-600 mt-1.5">
+                Tienes información sin finalizar guardada automáticamente
+                {foundDraft.updatedAt
+                  ? ` el ${new Date(foundDraft.updatedAt).toLocaleDateString('es-CO')} a las ${new Date(
+                      foundDraft.updatedAt
+                    ).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}`
+                  : ''}
+                . ¿Deseas continuar donde quedaste?
+              </p>
+            </div>
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={handleDiscardFoundDraft}
+                className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-600 hover:text-rose-600 hover:bg-rose-50 transition-all"
+              >
+                Descartar y empezar nuevo
+              </button>
+              <button
+                type="button"
+                onClick={handleRestoreDraft}
+                className="px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-all"
+              >
+                Continuar borrador
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL 2: SALIR CON CAMBIOS SIN GUARDAR ================= */}
+      {exitModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="p-6">
+              <div className="flex items-start justify-between gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mb-4">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCancelExit}
+                  className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <h3 className="text-lg font-extrabold text-slate-900">
+                Tienes cambios sin guardar
+              </h3>
+              <p className="text-sm text-slate-600 mt-1.5">
+                Si sales ahora sin guardar en la base de datos, puedes mantener tus avances como borrador para continuar después o descartarlos por completo.
+              </p>
+            </div>
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={handleSaveDraftAndExit}
+                className="w-full py-2.5 px-4 rounded-xl text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-all"
+              >
+                Guardar borrador y salir
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleDiscardAndExit}
+                  className="py-2.5 px-3 rounded-xl text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-all"
+                >
+                  Descartar cambios
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCancelExit}
+                  className="py-2.5 px-3 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-all"
+                >
+                  Seguir editando
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL 3: CONFIRMAR LIMPIAR FORMULARIO ================= */}
+      {resetModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="p-6">
+              <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mb-4">
+                <Trash2 className="w-6 h-6" />
+              </div>
+              <h3 className="text-lg font-extrabold text-slate-900">
+                ¿Limpiar todo el formulario?
+              </h3>
+              <p className="text-sm text-slate-600 mt-1.5">
+                Se borrarán todas las casillas marcadas, comentarios y el borrador guardado de este formulario.
+              </p>
+            </div>
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setResetModalOpen(false)}
+                className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-all"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmReset}
+                className="px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition-all"
+              >
+                Sí, limpiar todo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
