@@ -1,6 +1,12 @@
 import { createClient } from '@supabase/supabase-js';
 
-const rawUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/^["']|["']$/g, '');
+const extractCleanUrl = (value) => {
+  const cleaned = (value || '').trim().replace(/^["']|["']$/g, '');
+  const match = cleaned.match(/https?:\/\/[^\s\]\)"']+/);
+  return match ? match[0].replace(/\/rest\/v1\/?$/, '') : cleaned;
+};
+
+const rawUrl = extractCleanUrl(import.meta.env.VITE_SUPABASE_URL);
 const rawKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim().replace(/^["']|["']$/g, '');
 
 const isValidHttpUrl = (value) => {
@@ -19,16 +25,6 @@ export const isSupabaseConfigured = Boolean(
     !rawUrl.includes('tu-proyecto') &&
     !rawKey.includes('tu-clave')
 );
-
-// Diagnóstico seguro en consola (no expone la llave completa)
-console.info('[ManagerForms DB Check]', {
-  hasUrl: Boolean(rawUrl),
-  urlValid: isValidHttpUrl(rawUrl),
-  urlPreview: rawUrl ? `${rawUrl.slice(0, 28)}...` : '(vacía)',
-  hasKey: Boolean(rawKey),
-  keyLength: rawKey.length,
-  isSupabaseConfigured,
-});
 
 let supabaseClient = null;
 if (isSupabaseConfigured) {

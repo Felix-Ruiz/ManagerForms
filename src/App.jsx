@@ -144,14 +144,9 @@ export default function App() {
               alt="ManagerForms"
               className="w-9 h-9 rounded-xl shadow-md shadow-indigo-600/20 group-hover:scale-105 transition-transform"
             />
-            <div>
-              <span className="block text-base font-extrabold tracking-tight text-slate-900 leading-none">
-                ManagerForms
-              </span>
-              <span className="text-[11px] font-medium text-slate-400">
-                Plataforma Inteligente
-              </span>
-            </div>
+            <span className="text-base font-extrabold tracking-tight text-slate-900 leading-none">
+              ManagerForms
+            </span>
           </button>
 
           {/* Controles derechos */}

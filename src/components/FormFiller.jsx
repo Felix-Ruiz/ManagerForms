@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Check,
   CheckCheck,
+  CheckCircle2,
   Save,
   Download,
   RotateCcw,
@@ -39,6 +40,7 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
   const [answers, setAnswers] = useState({});
   const [generalNotes, setGeneralNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
   const [lastSavedSubmission, setLastSavedSubmission] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -96,11 +98,34 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
     });
   };
 
+  const buildCurrentSubmission = () => {
+    const roomField = (form.header_fields || []).find((f) => f.type === 'room_selector');
+    const dateField = (form.header_fields || []).find((f) => f.type === 'date');
+    const completedByField = (form.header_fields || []).find(
+      (f) => f.id === 'completed_by' || f.label.toLowerCase().includes('completado')
+    );
+
+    return {
+      id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      form_id: form.id,
+      form_title: form.title,
+      form_snapshot: form,
+      header_values: headerValues,
+      answers,
+      general_notes: generalNotes,
+      room_number: roomField ? headerValues[roomField.id] || '' : '',
+      inspection_date: dateField ? headerValues[dateField.id] || '' : '',
+      completed_by: completedByField ? headerValues[completedByField.id] || '' : '',
+      submitted_at: new Date().toISOString(),
+    };
+  };
+
   const handleReset = () => {
     if (!window.confirm('¿Deseas limpiar todas las respuestas de este formulario?')) return;
     setAnswers({});
     setGeneralNotes('');
     setLastSavedSubmission(null);
+    setSavedNotice(false);
     setErrorMsg('');
   };
 
@@ -119,32 +144,19 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
 
     setSaving(true);
     try {
-      const roomField = (form.header_fields || []).find((f) => f.type === 'room_selector');
-      const dateField = (form.header_fields || []).find((f) => f.type === 'date');
-      const completedByField = (form.header_fields || []).find(
-        (f) => f.id === 'completed_by' || f.label.toLowerCase().includes('completado')
-      );
-
-      const submission = {
-        id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        form_id: form.id,
-        form_title: form.title,
-        form_snapshot: form,
-        header_values: headerValues,
-        answers,
-        general_notes: generalNotes,
-        room_number: roomField ? headerValues[roomField.id] || '' : '',
-        inspection_date: dateField ? headerValues[dateField.id] || '' : '',
-        completed_by: completedByField ? headerValues[completedByField.id] || '' : '',
-        submitted_at: new Date().toISOString(),
-      };
-
+      const submission = buildCurrentSubmission();
       await onSaveSubmission(submission);
       setLastSavedSubmission(submission);
-      onOpenDownload(submission);
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 3500);
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleOpenDownloadOptions = () => {
+    const payload = lastSavedSubmission || buildCurrentSubmission();
+    onOpenDownload(payload);
   };
 
   return (
@@ -170,16 +182,14 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
             Limpiar
           </button>
 
-          {lastSavedSubmission && (
-            <button
-              type="button"
-              onClick={() => onOpenDownload(lastSavedSubmission)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 transition-all"
-            >
-              <Download className="w-4 h-4" />
-              Opciones de descarga
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleOpenDownloadOptions}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 transition-all"
+          >
+            <Download className="w-4 h-4" />
+            Opciones de descarga
+          </button>
         </div>
       </div>
 
@@ -583,19 +593,40 @@ export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownl
           )}
         </div>
 
-        {/* Barra inferior de guardado */}
+        {/* Barra inferior con botones separados de Guardar y Opciones de descarga */}
         <div className="px-6 sm:px-10 py-5 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4 no-print">
-          <p className="text-xs text-slate-500">
-            Al guardar, se registrará en el historial y podrás descargarlo en PDF, Excel, Word, CSV o JSON.
-          </p>
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-bold shadow-lg shadow-indigo-600/25 transition-all"
-          >
-            <Save className="w-4 h-4" />
-            {saving ? 'Guardando...' : 'Guardar y descargar'}
-          </button>
+          <div className="flex items-center gap-2 text-xs">
+            {savedNotice ? (
+              <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
+                <CheckCircle2 className="w-4 h-4" />
+                Formulario guardado en la base de datos
+              </span>
+            ) : (
+              <span className="text-slate-500">
+                Guarda tu registro en la base de datos o descárgalo en el formato que necesites.
+              </span>
+            )}
+          </div>
+
+          <div className="w-full sm:w-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleOpenDownloadOptions}
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-sm font-bold shadow-sm transition-all"
+            >
+              <Download className="w-4 h-4" />
+              Opciones de descarga
+            </button>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-bold shadow-lg shadow-indigo-600/25 transition-all"
+            >
+              <Save className="w-4 h-4" />
+              {saving ? 'Guardando...' : 'Guardar'}
+            </button>
+          </div>
         </div>
       </form>
     </div>
