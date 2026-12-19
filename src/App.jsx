@@ -1,0 +1,291 @@
+import React, { useState, useEffect } from 'react';
+import {
+  ClipboardList,
+  ShieldCheck,
+  ArrowRight,
+  Layers,
+  Cloud,
+  HardDrive,
+  Smartphone,
+  Sparkles,
+  CheckCircle2,
+} from 'lucide-react';
+import {
+  getForms,
+  saveForm,
+  deleteForm,
+  getSubmissions,
+  saveSubmission,
+  deleteSubmission,
+} from './lib/storage';
+import { isSupabaseConfigured } from './lib/supabase';
+import FormFiller from './components/FormFiller';
+import AdminPanel from './components/AdminPanel';
+import DownloadModal from './components/DownloadModal';
+
+export default function App() {
+  const [view, setView] = useState('home'); // 'home' | 'fill' | 'admin'
+  const [forms, setForms] = useState([]);
+  const [submissions, setSubmissions] = useState([]);
+  const [activeForm, setActiveForm] = useState(null);
+  const [downloadSubmission, setDownloadSubmission] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  // Soporte para botón de instalación PWA
+  const [installPrompt, setInstallPrompt] = useState(null);
+
+  useEffect(() => {
+    const handler = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  useEffect(() => {
+    async function loadInitial() {
+      setLoading(true);
+      const [loadedForms, loadedSubs] = await Promise.all([getForms(), getSubmissions()]);
+      setForms(loadedForms);
+      setSubmissions(loadedSubs);
+      setLoading(false);
+    }
+    loadInitial();
+  }, []);
+
+  const handleInstallPWA = async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  };
+
+  const handleSaveForm = async (form) => {
+    await saveForm(form);
+    const refreshed = await getForms();
+    setForms(refreshed);
+  };
+
+  const handleDeleteForm = async (formId) => {
+    await deleteForm(formId);
+    const refreshed = await getForms();
+    setForms(refreshed);
+  };
+
+  const handleSaveSubmission = async (submission) => {
+    await saveSubmission(submission);
+    const refreshed = await getSubmissions();
+    setSubmissions(refreshed);
+  };
+
+  const handleDeleteSubmission = async (submissionId) => {
+    await deleteSubmission(submissionId);
+    const refreshed = await getSubmissions();
+    setSubmissions(refreshed);
+  };
+
+  const openFormToFill = (form) => {
+    setActiveForm(form);
+    setView('fill');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      {/* Navegación principal */}
+      <header className="sticky top-0 z-30 bg-white/85 backdrop-blur-lg border-b border-slate-200/80 no-print">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          {/* Marca */}
+          <button
+            type="button"
+            onClick={() => setView('home')}
+            className="flex items-center gap-2.5 text-left group"
+          >
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-slate-900 text-white flex items-center justify-center shadow-md shadow-indigo-600/20 group-hover:scale-105 transition-transform">
+              <ClipboardList className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="block text-base font-extrabold tracking-tight text-slate-900 leading-none">
+                ManagerForms
+              </span>
+              <span className="text-[11px] font-medium text-slate-400">
+                Plataforma Inteligente
+              </span>
+            </div>
+          </button>
+
+          {/* Controles derechos */}
+          <div className="flex items-center gap-2">
+            {/* Indicador de estado de BD */}
+            <span
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                isSupabaseConfigured
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-amber-50 text-amber-700 border-amber-200'
+              }`}
+              title={
+                isSupabaseConfigured
+                  ? 'Conectado a Supabase'
+                  : 'Modo local (agrega tus llaves en .env para conectar Supabase)'
+              }
+            >
+              {isSupabaseConfigured ? (
+                <>
+                  <Cloud className="w-3.5 h-3.5" /> Supabase Activo
+                </>
+              ) : (
+                <>
+                  <HardDrive className="w-3.5 h-3.5" /> Modo Local
+                </>
+              )}
+            </span>
+
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={handleInstallPWA}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-all"
+              >
+                <Smartphone className="w-4 h-4" />
+                <span className="hidden sm:inline">Instalar App</span>
+              </button>
+            )}
+
+            <nav className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setView('home')}
+                className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all ${
+                  view === 'home' || view === 'fill'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Formularios
+              </button>
+              <button
+                type="button"
+                onClick={() => setView('admin')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all ${
+                  view === 'admin'
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4" />
+                Admin
+              </button>
+            </nav>
+          </div>
+        </div>
+      </header>
+
+      {/* Contenido principal */}
+      <main className="flex-1 px-4 sm:px-6 py-8">
+        {loading ? (
+          <div className="max-w-5xl mx-auto py-20 text-center text-slate-400 text-sm font-medium">
+            Cargando ManagerForms...
+          </div>
+        ) : view === 'home' ? (
+          <div className="max-w-6xl mx-auto space-y-8">
+            {/* Hero compacto y elegante */}
+            <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 p-7 sm:p-10 text-white shadow-xl shadow-slate-300/40 relative overflow-hidden">
+              <div className="relative z-10 max-w-2xl">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-white/10 text-indigo-200 border border-white/15 mb-4">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Formularios disponibles para diligenciar
+                </span>
+                <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight">
+                  Selecciona un formulario para comenzar
+                </h1>
+                <p className="text-sm sm:text-base text-slate-300 mt-2">
+                  Completa inspecciones desde cualquier dispositivo, registra observaciones y descarga reportes al instante.
+                </p>
+              </div>
+            </div>
+
+            {/* Cuadrícula de formularios creados */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {forms.map((form) => {
+                const totalQuestions = (form.sections || []).reduce(
+                  (acc, s) => acc + (s.items?.length || 0),
+                  0
+                );
+                const countSubs = submissions.filter((s) => s.form_id === form.id).length;
+
+                return (
+                  <button
+                    key={form.id}
+                    type="button"
+                    onClick={() => openFormToFill(form)}
+                    className="group text-left bg-white rounded-3xl border border-slate-200/90 p-6 shadow-sm hover:shadow-xl hover:shadow-indigo-900/5 hover:border-indigo-300 transition-all flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-4">
+                        <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700">
+                          {form.category || 'Operaciones'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-400">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                          {countSubs} reg.
+                        </span>
+                      </div>
+
+                      <h2 className="text-lg font-extrabold text-slate-900 group-hover:text-indigo-700 transition-colors leading-snug">
+                        {form.title}
+                      </h2>
+                      {form.subtitle && (
+                        <p className="text-xs font-bold text-slate-400 uppercase tracking-wide mt-1">
+                          {form.subtitle}
+                        </p>
+                      )}
+                      {form.description && (
+                        <p className="text-sm text-slate-500 mt-2.5 line-clamp-2">
+                          {form.description}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                        <Layers className="w-3.5 h-3.5 text-slate-400" />
+                        {form.sections?.length || 0} secciones · {totalQuestions} ítems
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-xs font-extrabold text-indigo-600 group-hover:translate-x-1 transition-transform">
+                        Diligenciar
+                        <ArrowRight className="w-4 h-4" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : view === 'fill' && activeForm ? (
+          <FormFiller
+            form={activeForm}
+            onBack={() => setView('home')}
+            onSaveSubmission={handleSaveSubmission}
+            onOpenDownload={(sub) => setDownloadSubmission(sub)}
+          />
+        ) : (
+          <AdminPanel
+            forms={forms}
+            submissions={submissions}
+            onSaveForm={handleSaveForm}
+            onDeleteForm={handleDeleteForm}
+            onDeleteSubmission={handleDeleteSubmission}
+            onOpenDownload={(sub) => setDownloadSubmission(sub)}
+          />
+        )}
+      </main>
+
+      {/* Modal de descargas multi-formato */}
+      <DownloadModal
+        submission={downloadSubmission}
+        onClose={() => setDownloadSubmission(null)}
+      />
+    </div>
+  );
+}

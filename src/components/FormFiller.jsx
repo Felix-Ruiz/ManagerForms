@@ -1,0 +1,603 @@
+import React, { useState, useMemo } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  CheckCheck,
+  Save,
+  Download,
+  RotateCcw,
+  Star,
+  MessageSquare,
+  Sparkles,
+  User,
+} from 'lucide-react';
+import RoomSelector from './RoomSelector';
+import DatePickerField from './DatePickerField';
+
+function autoResizeTextarea(e) {
+  e.target.style.height = 'auto';
+  e.target.style.height = `${e.target.scrollHeight}px`;
+}
+
+export default function FormFiller({ form, onBack, onSaveSubmission, onOpenDownload }) {
+  const [headerValues, setHeaderValues] = useState(() => {
+    const initial = {};
+    (form.header_fields || []).forEach((f) => {
+      if (f.type === 'date') {
+        const now = new Date();
+        const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+          now.getDate()
+        ).padStart(2, '0')}`;
+        initial[f.id] = iso;
+      } else {
+        initial[f.id] = '';
+      }
+    });
+    return initial;
+  });
+
+  const [answers, setAnswers] = useState({});
+  const [generalNotes, setGeneralNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [lastSavedSubmission, setLastSavedSubmission] = useState(null);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // Cálculo de progreso
+  const { totalItems, completedItems, progressPercent } = useMemo(() => {
+    let total = 0;
+    let done = 0;
+    (form.sections || []).forEach((sec) => {
+      (sec.items || []).forEach((item) => {
+        total += 1;
+        const ans = answers[item.id];
+        if (item.type === 'checkbox_comment') {
+          if (ans?.checked) done += 1;
+        } else if (ans !== undefined && ans !== null && String(ans).trim() !== '') {
+          done += 1;
+        }
+      });
+    });
+    return {
+      totalItems: total,
+      completedItems: done,
+      progressPercent: total > 0 ? Math.round((done / total) * 100) : 0,
+    };
+  }, [form, answers]);
+
+  const updateCheckboxComment = (itemId, patch) => {
+    setAnswers((prev) => ({
+      ...prev,
+      [itemId]: {
+        checked: prev[itemId]?.checked || false,
+        comment: prev[itemId]?.comment || '',
+        ...patch,
+      },
+    }));
+  };
+
+  const updateSimpleAnswer = (itemId, val) => {
+    setAnswers((prev) => ({ ...prev, [itemId]: val }));
+  };
+
+  const toggleAllInSection = (section) => {
+    const checkableItems = (section.items || []).filter((i) => i.type === 'checkbox_comment');
+    if (checkableItems.length === 0) return;
+
+    const allChecked = checkableItems.every((i) => answers[i.id]?.checked);
+    setAnswers((prev) => {
+      const next = { ...prev };
+      checkableItems.forEach((item) => {
+        next[item.id] = {
+          checked: !allChecked,
+          comment: prev[item.id]?.comment || '',
+        };
+      });
+      return next;
+    });
+  };
+
+  const handleReset = () => {
+    if (!window.confirm('¿Deseas limpiar todas las respuestas de este formulario?')) return;
+    setAnswers({});
+    setGeneralNotes('');
+    setLastSavedSubmission(null);
+    setErrorMsg('');
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+
+    // Validar campos obligatorios de cabecera
+    for (const field of form.header_fields || []) {
+      if (field.required && !String(headerValues[field.id] || '').trim()) {
+        setErrorMsg(`Por favor completa el campo "${field.label}" antes de guardar.`);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    }
+
+    setSaving(true);
+    try {
+      const roomField = (form.header_fields || []).find((f) => f.type === 'room_selector');
+      const dateField = (form.header_fields || []).find((f) => f.type === 'date');
+      const completedByField = (form.header_fields || []).find(
+        (f) => f.id === 'completed_by' || f.label.toLowerCase().includes('completado')
+      );
+
+      const submission = {
+        id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        form_id: form.id,
+        form_title: form.title,
+        form_snapshot: form,
+        header_values: headerValues,
+        answers,
+        general_notes: generalNotes,
+        room_number: roomField ? headerValues[roomField.id] || '' : '',
+        inspection_date: dateField ? headerValues[dateField.id] || '' : '',
+        completed_by: completedByField ? headerValues[completedByField.id] || '' : '',
+        submitted_at: new Date().toISOString(),
+      };
+
+      await onSaveSubmission(submission);
+      setLastSavedSubmission(submission);
+      onOpenDownload(submission);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="max-w-5xl mx-auto pb-16">
+      {/* Barra superior de acciones */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6 no-print">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:border-slate-300 shadow-sm transition-all"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Volver a formularios
+        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleReset}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-rose-600 bg-white border border-slate-200 hover:border-rose-200 transition-all"
+          >
+            <RotateCcw className="w-4 h-4" />
+            Limpiar
+          </button>
+
+          {lastSavedSubmission && (
+            <button
+              type="button"
+              onClick={() => onOpenDownload(lastSavedSubmission)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 transition-all"
+            >
+              <Download className="w-4 h-4" />
+              Opciones de descarga
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Tarjeta principal del formulario */}
+      <form
+        onSubmit={handleSubmit}
+        className="bg-white rounded-3xl shadow-xl shadow-slate-200/60 border border-slate-200/80 overflow-hidden"
+      >
+        {/* Cabecera estilo editorial/hotelero de alto nivel */}
+        <div className="relative bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 text-white px-6 sm:px-10 py-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+            <div>
+              {form.subtitle && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider uppercase bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 mb-3">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {form.subtitle}
+                </span>
+              )}
+              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                {form.title}
+              </h1>
+              {form.description && (
+                <p className="text-sm text-slate-300 mt-1.5">{form.description}</p>
+              )}
+            </div>
+
+            {/* Indicador de progreso */}
+            <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4 min-w-[200px] shrink-0">
+              <div className="flex items-center justify-between text-xs font-semibold text-indigo-100 mb-2">
+                <span>Progreso de verificación</span>
+                <span className="text-white font-bold">{progressPercent}%</span>
+              </div>
+              <div className="w-full h-2 bg-slate-900/50 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-400 to-teal-300 rounded-full transition-all duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-slate-300 mt-1.5">
+                {completedItems} de {totalItems} elementos completados
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Alerta de validación */}
+        {errorMsg && (
+          <div className="mx-6 sm:mx-10 mt-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">
+            {errorMsg}
+          </div>
+        )}
+
+        {/* Campos de Cabecera (Habitación, Fecha, Completado por) */}
+        <div className="px-6 sm:px-10 py-7 bg-slate-50/70 border-b border-slate-200/80">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {(form.header_fields || []).map((field) => {
+              const isFullWidth = field.type === 'room_selector';
+              return (
+                <div key={field.id} className={isFullWidth ? 'md:col-span-2' : ''}>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                    {field.label}
+                    {field.required && <span className="text-rose-500 ml-1">*</span>}
+                  </label>
+
+                  {field.type === 'room_selector' && (
+                    <RoomSelector
+                      value={headerValues[field.id] || ''}
+                      onChange={(val) =>
+                        setHeaderValues((prev) => ({ ...prev, [field.id]: val }))
+                      }
+                    />
+                  )}
+
+                  {field.type === 'date' && (
+                    <DatePickerField
+                      value={headerValues[field.id] || ''}
+                      onChange={(val) =>
+                        setHeaderValues((prev) => ({ ...prev, [field.id]: val }))
+                      }
+                      placeholder={field.placeholder}
+                    />
+                  )}
+
+                  {field.type === 'text' && (
+                    <div className="relative">
+                      <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={headerValues[field.id] || ''}
+                        onChange={(e) =>
+                          setHeaderValues((prev) => ({ ...prev, [field.id]: e.target.value }))
+                        }
+                        placeholder={field.placeholder || `Ingresa ${field.label.toLowerCase()}`}
+                        className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 font-medium placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all"
+                      />
+                    </div>
+                  )}
+
+                  {field.type === 'select' && (
+                    <select
+                      value={headerValues[field.id] || ''}
+                      onChange={(e) =>
+                        setHeaderValues((prev) => ({ ...prev, [field.id]: e.target.value }))
+                      }
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 font-medium focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                    >
+                      <option value="">Seleccionar...</option>
+                      {(field.options || []).map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Nota de criterio de verificación */}
+        {form.column_header_note && (
+          <div className="px-6 sm:px-10 py-3 bg-indigo-50/60 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-indigo-900">
+            <span>Elementos / Área</span>
+            <span className="text-indigo-700">{form.column_header_note}</span>
+          </div>
+        )}
+
+        {/* Secciones del formulario */}
+        <div className="px-6 sm:px-10 py-8 space-y-8">
+          {(form.sections || []).map((section) => {
+            const checkableItems = (section.items || []).filter(
+              (i) => i.type === 'checkbox_comment'
+            );
+            const allChecked =
+              checkableItems.length > 0 &&
+              checkableItems.every((i) => answers[i.id]?.checked);
+
+            return (
+              <section
+                key={section.id}
+                className="rounded-2xl border border-slate-200/90 overflow-hidden bg-white shadow-sm"
+              >
+                {/* Encabezado de sección */}
+                <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-base font-extrabold text-slate-800 tracking-tight">
+                    {section.title}
+                  </h2>
+                  {checkableItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => toggleAllInSection(section)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all no-print ${
+                        allChecked
+                          ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                          : 'bg-white text-slate-600 border border-slate-200 hover:border-indigo-300 hover:text-indigo-700'
+                      }`}
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      {allChecked ? 'Desmarcar sección' : 'Marcar todo'}
+                    </button>
+                  )}
+                </div>
+
+                {/* Lista de ítems */}
+                <div className="divide-y divide-slate-100">
+                  {(section.items || []).map((item) => {
+                    const ans = answers[item.id];
+
+                    return (
+                      <div
+                        key={item.id}
+                        className={`p-4 sm:px-5 transition-colors ${
+                          item.type === 'checkbox_comment' && ans?.checked
+                            ? 'bg-emerald-50/35'
+                            : 'hover:bg-slate-50/60'
+                        }`}
+                      >
+                        {item.type === 'checkbox_comment' && (
+                          <div className="flex flex-col lg:flex-row lg:items-start gap-3.5">
+                            {/* Casilla + Etiqueta */}
+                            <label className="flex items-start gap-3.5 lg:w-[46%] cursor-pointer select-none pt-1">
+                              <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={Boolean(ans?.checked)}
+                                onClick={() =>
+                                  updateCheckboxComment(item.id, { checked: !ans?.checked })
+                                }
+                                className={`mt-0.5 w-6 h-6 rounded-lg border-2 flex items-center justify-center shrink-0 transition-all ${
+                                  ans?.checked
+                                    ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm shadow-emerald-600/30'
+                                    : 'bg-white border-slate-300 hover:border-indigo-500'
+                                }`}
+                              >
+                                {ans?.checked && <Check className="w-4 h-4 stroke-[3]" />}
+                              </button>
+                              <span
+                                className={`text-sm leading-snug font-medium transition-colors ${
+                                  ans?.checked ? 'text-slate-900 font-semibold' : 'text-slate-700'
+                                }`}
+                              >
+                                {item.label}
+                              </span>
+                            </label>
+
+                            {/* Espacio responsivo auto-expandible para comentarios */}
+                            <div className="lg:w-[54%] relative">
+                              <MessageSquare className="w-4 h-4 text-slate-300 absolute left-3 top-2.5 pointer-events-none" />
+                              <textarea
+                                rows={1}
+                                value={ans?.comment || ''}
+                                onInput={autoResizeTextarea}
+                                onChange={(e) =>
+                                  updateCheckboxComment(item.id, { comment: e.target.value })
+                                }
+                                placeholder="Añadir comentario u observación (opcional)..."
+                                className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-slate-200 bg-white/90 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 resize-none overflow-hidden transition-all"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {item.type === 'yes_no_na' && (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <span className="text-sm font-medium text-slate-800">{item.label}</span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {['Sí', 'No', 'N/A'].map((opt) => (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  onClick={() => updateSimpleAnswer(item.id, opt)}
+                                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                                    ans === opt
+                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                                      : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300'
+                                  }`}
+                                >
+                                  {opt}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {item.type === 'text' && (
+                          <div className="space-y-2">
+                            <label className="block text-sm font-medium text-slate-800">
+                              {item.label}
+                            </label>
+                            <input
+                              type="text"
+                              value={ans || ''}
+                              onChange={(e) => updateSimpleAnswer(item.id, e.target.value)}
+                              placeholder="Escribe tu respuesta..."
+                              className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+                            />
+                          </div>
+                        )}
+
+                        {item.type === 'textarea' && (
+                          <div className="space-y-2">
+                            <label className="block text-sm font-medium text-slate-800">
+                              {item.label}
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={ans || ''}
+                              onInput={autoResizeTextarea}
+                              onChange={(e) => updateSimpleAnswer(item.id, e.target.value)}
+                              placeholder="Escribe detalles extensos aquí..."
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 resize-none overflow-hidden"
+                            />
+                          </div>
+                        )}
+
+                        {item.type === 'number' && (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <label className="text-sm font-medium text-slate-800">{item.label}</label>
+                            <input
+                              type="number"
+                              value={ans || ''}
+                              onChange={(e) => updateSimpleAnswer(item.id, e.target.value)}
+                              className="w-full sm:w-40 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-indigo-500"
+                            />
+                          </div>
+                        )}
+
+                        {item.type === 'date' && (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <label className="text-sm font-medium text-slate-800">{item.label}</label>
+                            <div className="w-full sm:w-64">
+                              <DatePickerField
+                                value={ans || ''}
+                                onChange={(val) => updateSimpleAnswer(item.id, val)}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {item.type === 'select' && (
+                          <div className="space-y-2">
+                            <label className="block text-sm font-medium text-slate-800">
+                              {item.label}
+                            </label>
+                            <select
+                              value={ans || ''}
+                              onChange={(e) => updateSimpleAnswer(item.id, e.target.value)}
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-indigo-500"
+                            >
+                              <option value="">Seleccionar una opción...</option>
+                              {(item.options || []).map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        {item.type === 'radio' && (
+                          <div className="space-y-2.5">
+                            <p className="text-sm font-medium text-slate-800">{item.label}</p>
+                            <div className="flex flex-wrap gap-2">
+                              {(item.options || []).map((opt) => (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  onClick={() => updateSimpleAnswer(item.id, opt)}
+                                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
+                                    ans === opt
+                                      ? 'bg-indigo-600 text-white border-indigo-600'
+                                      : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                                  }`}
+                                >
+                                  {opt}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {item.type === 'rating' && (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <span className="text-sm font-medium text-slate-800">{item.label}</span>
+                            <div className="flex items-center gap-1">
+                              {[1, 2, 3, 4, 5].map((star) => (
+                                <button
+                                  key={star}
+                                  type="button"
+                                  onClick={() => updateSimpleAnswer(item.id, star)}
+                                  className="p-1 transition-transform hover:scale-110"
+                                >
+                                  <Star
+                                    className={`w-6 h-6 ${
+                                      Number(ans) >= star
+                                        ? 'fill-amber-400 text-amber-400'
+                                        : 'text-slate-300'
+                                    }`}
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+
+          {/* Notas generales */}
+          {form.include_general_notes && (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5">
+              <label className="block text-sm font-bold text-slate-800 mb-2">
+                {form.general_notes_label || 'Notas (incluir el incidente y la resolución)'}
+              </label>
+              <textarea
+                rows={3}
+                value={generalNotes}
+                onInput={autoResizeTextarea}
+                onChange={(e) => setGeneralNotes(e.target.value)}
+                placeholder="Describe cualquier incidente encontrado y cómo fue resuelto..."
+                className="w-full px-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 resize-none overflow-hidden"
+              />
+            </div>
+          )}
+
+          {/* Leyendas y Copyright */}
+          {((form.footer_notes && form.footer_notes.length > 0) || form.copyright) && (
+            <div className="pt-4 border-t border-slate-200/80 space-y-1 text-xs text-slate-500">
+              {(form.footer_notes || []).map((note, idx) => (
+                <p key={idx}>{note}</p>
+              ))}
+              {form.copyright && (
+                <p className="pt-2 font-semibold text-slate-600">{form.copyright}</p>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Barra inferior de guardado */}
+        <div className="px-6 sm:px-10 py-5 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4 no-print">
+          <p className="text-xs text-slate-500">
+            Al guardar, se registrará en el historial y podrás descargarlo en PDF, Excel, Word, CSV o JSON.
+          </p>
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-bold shadow-lg shadow-indigo-600/25 transition-all"
+          >
+            <Save className="w-4 h-4" />
+            {saving ? 'Guardando...' : 'Guardar y descargar'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
