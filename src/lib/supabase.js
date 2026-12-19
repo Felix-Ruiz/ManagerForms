@@ -20,6 +20,16 @@ export const isSupabaseConfigured = Boolean(
     !rawKey.includes('tu-clave')
 );
 
+// Diagnóstico seguro en consola (no expone la llave completa)
+console.info('[ManagerForms DB Check]', {
+  hasUrl: Boolean(rawUrl),
+  urlValid: isValidHttpUrl(rawUrl),
+  urlPreview: rawUrl ? `${rawUrl.slice(0, 28)}...` : '(vacía)',
+  hasKey: Boolean(rawKey),
+  keyLength: rawKey.length,
+  isSupabaseConfigured,
+});
+
 let supabaseClient = null;
 if (isSupabaseConfigured) {
   try {
