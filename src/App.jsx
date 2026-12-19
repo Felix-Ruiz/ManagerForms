@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  ClipboardList,
   ShieldCheck,
   ArrowRight,
   Layers,
@@ -9,6 +8,7 @@ import {
   Smartphone,
   Sparkles,
   CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   getForms,
@@ -18,9 +18,10 @@ import {
   saveSubmission,
   deleteSubmission,
 } from './lib/storage';
-import { isSupabaseConfigured } from './lib/supabase';
+import { supabase, isSupabaseConfigured } from './lib/supabase';
 import FormFiller from './components/FormFiller';
 import AdminPanel from './components/AdminPanel';
+import AdminLogin from './components/AdminLogin';
 import DownloadModal from './components/DownloadModal';
 
 export default function App() {
@@ -30,6 +31,8 @@ export default function App() {
   const [activeForm, setActiveForm] = useState(null);
   const [downloadSubmission, setDownloadSubmission] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [syncError, setSyncError] = useState('');
+  const [adminUser, setAdminUser] = useState(null);
 
   // Soporte para botón de instalación PWA
   const [installPrompt, setInstallPrompt] = useState(null);
@@ -43,12 +46,32 @@ export default function App() {
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
+  // Escuchar sesión de Supabase Auth
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    supabase.auth.getSession().then(({ data }) => {
+      setAdminUser(data?.session?.user || null);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setAdminUser(session?.user || null);
+    });
+
+    return () => {
+      listener?.subscription?.unsubscribe();
+    };
+  }, []);
+
   useEffect(() => {
     async function loadInitial() {
       setLoading(true);
-      const [loadedForms, loadedSubs] = await Promise.all([getForms(), getSubmissions()]);
-      setForms(loadedForms);
-      setSubmissions(loadedSubs);
+      const [formsRes, subsRes] = await Promise.all([getForms(), getSubmissions()]);
+      setForms(formsRes.data);
+      setSubmissions(subsRes.data);
+      if (formsRes.error || subsRes.error) {
+        setSyncError(formsRes.error || subsRes.error);
+      }
       setLoading(false);
     }
     loadInitial();
@@ -61,28 +84,42 @@ export default function App() {
     setInstallPrompt(null);
   };
 
+  const handleLogout = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setAdminUser(null);
+    setView('home');
+  };
+
   const handleSaveForm = async (form) => {
-    await saveForm(form);
+    const res = await saveForm(form);
+    if (res.error) setSyncError(`Error al guardar formulario en Supabase: ${res.error}`);
+    else setSyncError('');
     const refreshed = await getForms();
-    setForms(refreshed);
+    setForms(refreshed.data);
   };
 
   const handleDeleteForm = async (formId) => {
-    await deleteForm(formId);
+    const res = await deleteForm(formId);
+    if (res.error) setSyncError(`Error al eliminar formulario en Supabase: ${res.error}`);
     const refreshed = await getForms();
-    setForms(refreshed);
+    setForms(refreshed.data);
   };
 
   const handleSaveSubmission = async (submission) => {
-    await saveSubmission(submission);
+    const res = await saveSubmission(submission);
+    if (res.error) setSyncError(`Error al guardar respuesta en Supabase: ${res.error}`);
+    else setSyncError('');
     const refreshed = await getSubmissions();
-    setSubmissions(refreshed);
+    setSubmissions(refreshed.data);
   };
 
   const handleDeleteSubmission = async (submissionId) => {
-    await deleteSubmission(submissionId);
+    const res = await deleteSubmission(submissionId);
+    if (res.error) setSyncError(`Error al eliminar respuesta en Supabase: ${res.error}`);
     const refreshed = await getSubmissions();
-    setSubmissions(refreshed);
+    setSubmissions(refreshed.data);
   };
 
   const openFormToFill = (form) => {
@@ -96,15 +133,17 @@ export default function App() {
       {/* Navegación principal */}
       <header className="sticky top-0 z-30 bg-white/85 backdrop-blur-lg border-b border-slate-200/80 no-print">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          {/* Marca */}
+          {/* Marca con ícono personalizado */}
           <button
             type="button"
             onClick={() => setView('home')}
             className="flex items-center gap-2.5 text-left group"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-slate-900 text-white flex items-center justify-center shadow-md shadow-indigo-600/20 group-hover:scale-105 transition-transform">
-              <ClipboardList className="w-5 h-5" />
-            </div>
+            <img
+              src="/icon.svg"
+              alt="ManagerForms"
+              className="w-9 h-9 rounded-xl shadow-md shadow-indigo-600/20 group-hover:scale-105 transition-transform"
+            />
             <div>
               <span className="block text-base font-extrabold tracking-tight text-slate-900 leading-none">
                 ManagerForms
@@ -117,26 +156,25 @@ export default function App() {
 
           {/* Controles derechos */}
           <div className="flex items-center gap-2">
-            {/* Indicador de estado de BD */}
             <span
               className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                isSupabaseConfigured
+                isSupabaseConfigured && !syncError
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                   : 'bg-amber-50 text-amber-700 border-amber-200'
               }`}
               title={
                 isSupabaseConfigured
-                  ? 'Conectado a Supabase'
+                  ? syncError || 'Conectado a Supabase'
                   : 'Modo local (agrega tus llaves en .env para conectar Supabase)'
               }
             >
-              {isSupabaseConfigured ? (
+              {isSupabaseConfigured && !syncError ? (
                 <>
                   <Cloud className="w-3.5 h-3.5" /> Supabase Activo
                 </>
               ) : (
                 <>
-                  <HardDrive className="w-3.5 h-3.5" /> Modo Local
+                  <HardDrive className="w-3.5 h-3.5" /> {syncError ? 'Error BD' : 'Modo Local'}
                 </>
               )}
             </span>
@@ -181,6 +219,25 @@ export default function App() {
         </div>
       </header>
 
+      {/* Banner de alerta si Supabase devuelve error */}
+      {syncError && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 no-print">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 text-xs font-semibold text-amber-800">
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+              Supabase reportó un aviso: {syncError}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSyncError('')}
+              className="underline hover:text-amber-950 shrink-0"
+            >
+              Ocultar
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Contenido principal */}
       <main className="flex-1 px-4 sm:px-6 py-8">
         {loading ? (
@@ -189,7 +246,6 @@ export default function App() {
           </div>
         ) : view === 'home' ? (
           <div className="max-w-6xl mx-auto space-y-8">
-            {/* Hero compacto y elegante */}
             <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 p-7 sm:p-10 text-white shadow-xl shadow-slate-300/40 relative overflow-hidden">
               <div className="relative z-10 max-w-2xl">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-white/10 text-indigo-200 border border-white/15 mb-4">
@@ -205,7 +261,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Cuadrícula de formularios creados */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {forms.map((form) => {
                 const totalQuestions = (form.sections || []).reduce(
@@ -269,19 +324,22 @@ export default function App() {
             onSaveSubmission={handleSaveSubmission}
             onOpenDownload={(sub) => setDownloadSubmission(sub)}
           />
-        ) : (
+        ) : adminUser ? (
           <AdminPanel
             forms={forms}
             submissions={submissions}
+            adminUser={adminUser}
+            onLogout={handleLogout}
             onSaveForm={handleSaveForm}
             onDeleteForm={handleDeleteForm}
             onDeleteSubmission={handleDeleteSubmission}
             onOpenDownload={(sub) => setDownloadSubmission(sub)}
           />
+        ) : (
+          <AdminLogin onSuccess={(user) => setAdminUser(user)} />
         )}
       </main>
 
-      {/* Modal de descargas multi-formato */}
       <DownloadModal
         submission={downloadSubmission}
         onClose={() => setDownloadSubmission(null)}

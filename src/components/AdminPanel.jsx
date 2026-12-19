@@ -16,7 +16,10 @@ import {
   Clock,
   User,
   DoorOpen,
+  LogOut,
+  DatabaseBackup,
 } from 'lucide-react';
+import { downloadFullBackupJSON } from '../lib/storage';
 
 const QUESTION_TYPES = [
   { value: 'checkbox_comment', label: 'Casilla + Comentario' },
@@ -40,6 +43,8 @@ const HEADER_FIELD_TYPES = [
 export default function AdminPanel({
   forms,
   submissions,
+  adminUser,
+  onLogout,
   onSaveForm,
   onDeleteForm,
   onDeleteSubmission,
@@ -52,7 +57,6 @@ export default function AdminPanel({
   );
   const [savedToast, setSavedToast] = useState('');
 
-  // Estados del historial
   const [searchQuery, setSearchQuery] = useState('');
   const [filterFormId, setFilterFormId] = useState('all');
   const [previewSubmission, setPreviewSubmission] = useState(null);
@@ -133,11 +137,10 @@ export default function AdminPanel({
   const handlePersistDraft = async () => {
     if (!draft) return;
     await onSaveForm(draft);
-    setSavedToast('Cambios guardados correctamente');
+    setSavedToast('Cambios guardados en la nube');
     setTimeout(() => setSavedToast(''), 2500);
   };
 
-  // Manipulación de campos de cabecera
   const addHeaderField = () => {
     setDraft((prev) => ({
       ...prev,
@@ -170,7 +173,6 @@ export default function AdminPanel({
     }));
   };
 
-  // Manipulación de secciones e ítems
   const addSection = () => {
     setDraft((prev) => ({
       ...prev,
@@ -259,7 +261,6 @@ export default function AdminPanel({
     });
   };
 
-  // Filtrado de historial
   const filteredSubmissions = useMemo(() => {
     return submissions.filter((sub) => {
       if (filterFormId !== 'all' && sub.form_id !== filterFormId) return false;
@@ -277,43 +278,64 @@ export default function AdminPanel({
   return (
     <div className="max-w-7xl mx-auto pb-16">
       {/* Cabecera del Admin y Pestañas */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
             Panel de Administración
           </h1>
           <p className="text-sm text-slate-500">
-            Diseña formularios a medida y administra todo el historial de respuestas.
+            Sesión iniciada como <span className="font-semibold text-slate-700">{adminUser?.email}</span>
           </p>
         </div>
 
-        <div className="inline-flex p-1 rounded-2xl bg-slate-200/70 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex p-1 rounded-2xl bg-slate-200/70">
+            <button
+              type="button"
+              onClick={() => setActiveTab('editor')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+                activeTab === 'editor'
+                  ? 'bg-white text-indigo-700 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <FileEdit className="w-4 h-4" />
+              Editor
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('history')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+                activeTab === 'history'
+                  ? 'bg-white text-indigo-700 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <History className="w-4 h-4" />
+              Historial
+              <span className="px-2 py-0.5 text-xs rounded-full bg-indigo-100 text-indigo-700">
+                {submissions.length}
+              </span>
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => setActiveTab('editor')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
-              activeTab === 'editor'
-                ? 'bg-white text-indigo-700 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            onClick={() => downloadFullBackupJSON(forms, submissions)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition-all"
+            title="Descargar copia de seguridad completa en JSON"
           >
-            <FileEdit className="w-4 h-4" />
-            Editor de Formularios
+            <DatabaseBackup className="w-4 h-4" />
+            Backup Total
           </button>
+
           <button
             type="button"
-            onClick={() => setActiveTab('history')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
-              activeTab === 'history'
-                ? 'bg-white text-indigo-700 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            onClick={onLogout}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 text-xs font-bold transition-all"
           >
-            <History className="w-4 h-4" />
-            Historial
-            <span className="px-2 py-0.5 text-xs rounded-full bg-indigo-100 text-indigo-700">
-              {submissions.length}
-            </span>
+            <LogOut className="w-4 h-4" />
+            Salir
           </button>
         </div>
       </div>
@@ -390,10 +412,9 @@ export default function AdminPanel({
             </div>
           </div>
 
-          {/* Área de edición del formulario seleccionado */}
+          {/* Área de edición */}
           {draft && (
             <div className="lg:col-span-8 bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-              {/* Barra superior de guardado */}
               <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-10">
                 <span className="text-sm font-bold text-slate-700 truncate">
                   Editando: <span className="text-indigo-700">{draft.title}</span>
@@ -417,7 +438,6 @@ export default function AdminPanel({
               </div>
 
               <div className="p-6 space-y-8">
-                {/* Información general */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-bold uppercase text-slate-500 mb-1.5">
@@ -682,7 +702,6 @@ export default function AdminPanel({
       {/* ================= PESTAÑA 2: HISTORIAL ================= */}
       {activeTab === 'history' && (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-          {/* Filtros */}
           <div className="p-5 border-b border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -709,7 +728,6 @@ export default function AdminPanel({
             </select>
           </div>
 
-          {/* Lista de historiales */}
           {filteredSubmissions.length === 0 ? (
             <div className="p-12 text-center">
               <History className="w-10 h-10 text-slate-300 mx-auto mb-3" />
@@ -774,7 +792,7 @@ export default function AdminPanel({
                     <button
                       type="button"
                       onClick={() => {
-                        if (window.confirm('¿Eliminar este registro del historial?')) {
+                        if (window.confirm('¿Eliminar este registro del historial? (El backup en Supabase se mantiene)')) {
                           onDeleteSubmission(sub.id);
                         }
                       }}
@@ -791,7 +809,7 @@ export default function AdminPanel({
         </div>
       )}
 
-      {/* Modal de vista rápida de un historial */}
+      {/* Modal de vista rápida */}
       {previewSubmission && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
           <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
