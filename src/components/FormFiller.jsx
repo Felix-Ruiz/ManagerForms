@@ -71,7 +71,37 @@ export default function FormFiller({
   const [exitTargetAction, setExitTargetAction] = useState(null); // 'back' | 'nav'
   const [resetModalOpen, setResetModalOpen] = useState(false);
 
-  const isRestoringRef = useRef(true);
+  // Referencias siempre actualizadas para evitar cierres obsoletos en popstate
+  const hasUnsavedRef = useRef(false);
+  const onBackRef = useRef(onBack);
+  const historyGuardPushedRef = useRef(false);
+
+  useEffect(() => {
+    hasUnsavedRef.current = hasUnsavedChanges;
+  }, [hasUnsavedChanges]);
+
+  useEffect(() => {
+    onBackRef.current = onBack;
+  }, [onBack]);
+
+  // Función de guardado inmediato en localStorage (sin retraso)
+  const persistDraftNow = (nextHeader, nextAnswers, nextNotes) => {
+    try {
+      const nowIso = new Date().toISOString();
+      localStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          headerValues: nextHeader,
+          answers: nextAnswers,
+          generalNotes: nextNotes,
+          updatedAt: nowIso,
+        })
+      );
+      setDraftSavedAt(nowIso);
+    } catch (err) {
+      console.error('Error guardando borrador automático:', err);
+    }
+  };
 
   // 1. Verificar si existe un borrador previo al abrir el formulario
   useEffect(() => {
@@ -86,73 +116,53 @@ export default function FormFiller({
     } catch {
       // Ignorar si el borrador está corrupto
     }
-    isRestoringRef.current = false;
   }, [draftKey]);
 
-  // 2. Autoguardado automático en localStorage mientras el usuario diligencia
-  useEffect(() => {
-    if (isRestoringRef.current || !hasUnsavedChanges) return;
-
-    const timer = setTimeout(() => {
-      try {
-        const nowIso = new Date().toISOString();
-        localStorage.setItem(
-          draftKey,
-          JSON.stringify({
-            headerValues,
-            answers,
-            generalNotes,
-            updatedAt: nowIso,
-          })
-        );
-        setDraftSavedAt(nowIso);
-      } catch (err) {
-        console.error('Error guardando borrador automático:', err);
-      }
-    }, 450);
-
-    return () => clearTimeout(timer);
-  }, [headerValues, answers, generalNotes, hasUnsavedChanges, draftKey]);
-
-  // 3. Interceptar navegación desde el menú superior de App.jsx
+  // 2. Interceptar navegación desde el menú superior de App.jsx
   useEffect(() => {
     if (!pendingNav) return;
-    if (hasUnsavedChanges) {
+    if (hasUnsavedRef.current) {
       setExitTargetAction('nav');
       setExitModalOpen(true);
     } else {
       onCompleteNav?.();
     }
-  }, [pendingNav, hasUnsavedChanges, onCompleteNav]);
+  }, [pendingNav, onCompleteNav]);
 
-  // 4. Interceptar botón Atrás del navegador / dispositivo móvil
+  // 3. Interceptar botón Atrás del navegador / dispositivo móvil (una sola vez por formulario)
   useEffect(() => {
-    window.history.pushState({ managerformsForm: form.id }, '');
+    if (!historyGuardPushedRef.current) {
+      window.history.pushState({ managerformsGuard: form.id }, '');
+      historyGuardPushedRef.current = true;
+    }
 
     const handlePopState = () => {
-      if (hasUnsavedChanges) {
-        window.history.pushState({ managerformsForm: form.id }, '');
+      if (hasUnsavedRef.current) {
+        window.history.pushState({ managerformsGuard: form.id }, '');
         setExitTargetAction('back');
         setExitModalOpen(true);
       } else {
-        onBack();
+        historyGuardPushedRef.current = false;
+        onBackRef.current();
       }
     };
 
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, [hasUnsavedChanges, form.id, onBack]);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [form.id]);
 
-  // 5. Respaldo si el usuario recarga o cierra la pestaña directamente
+  // 4. Respaldo si el usuario recarga o cierra la pestaña directamente
   useEffect(() => {
     const handleBeforeUnload = (e) => {
-      if (!hasUnsavedChanges) return;
+      if (!hasUnsavedRef.current) return;
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [hasUnsavedChanges]);
+  }, []);
 
   // Cálculo de progreso
   const { totalItems, completedItems, progressPercent } = useMemo(() => {
@@ -177,29 +187,36 @@ export default function FormFiller({
   }, [form, answers]);
 
   const markDirty = () => {
-    if (!hasUnsavedChanges) setHasUnsavedChanges(true);
+    hasUnsavedRef.current = true;
+    setHasUnsavedChanges(true);
   };
 
   const updateHeaderValue = (fieldId, val) => {
     markDirty();
-    setHeaderValues((prev) => ({ ...prev, [fieldId]: val }));
+    const nextHeader = { ...headerValues, [fieldId]: val };
+    setHeaderValues(nextHeader);
+    persistDraftNow(nextHeader, answers, generalNotes);
   };
 
   const updateCheckboxComment = (itemId, patch) => {
     markDirty();
-    setAnswers((prev) => ({
-      ...prev,
+    const nextAnswers = {
+      ...answers,
       [itemId]: {
-        checked: prev[itemId]?.checked || false,
-        comment: prev[itemId]?.comment || '',
+        checked: answers[itemId]?.checked || false,
+        comment: answers[itemId]?.comment || '',
         ...patch,
       },
-    }));
+    };
+    setAnswers(nextAnswers);
+    persistDraftNow(headerValues, nextAnswers, generalNotes);
   };
 
   const updateSimpleAnswer = (itemId, val) => {
     markDirty();
-    setAnswers((prev) => ({ ...prev, [itemId]: val }));
+    const nextAnswers = { ...answers, [itemId]: val };
+    setAnswers(nextAnswers);
+    persistDraftNow(headerValues, nextAnswers, generalNotes);
   };
 
   const toggleAllInSection = (section) => {
@@ -208,16 +225,21 @@ export default function FormFiller({
 
     markDirty();
     const allChecked = checkableItems.every((i) => answers[i.id]?.checked);
-    setAnswers((prev) => {
-      const next = { ...prev };
-      checkableItems.forEach((item) => {
-        next[item.id] = {
-          checked: !allChecked,
-          comment: prev[item.id]?.comment || '',
-        };
-      });
-      return next;
+    const nextAnswers = { ...answers };
+    checkableItems.forEach((item) => {
+      nextAnswers[item.id] = {
+        checked: !allChecked,
+        comment: answers[item.id]?.comment || '',
+      };
     });
+    setAnswers(nextAnswers);
+    persistDraftNow(headerValues, nextAnswers, generalNotes);
+  };
+
+  const updateGeneralNotes = (val) => {
+    markDirty();
+    setGeneralNotes(val);
+    persistDraftNow(headerValues, answers, val);
   };
 
   const buildCurrentSubmission = () => {
@@ -257,6 +279,7 @@ export default function FormFiller({
     if (foundDraft.answers) setAnswers(foundDraft.answers);
     if (foundDraft.generalNotes !== undefined) setGeneralNotes(foundDraft.generalNotes);
     setDraftSavedAt(foundDraft.updatedAt || null);
+    hasUnsavedRef.current = true;
     setHasUnsavedChanges(true);
     setFoundDraft(null);
   };
@@ -273,13 +296,14 @@ export default function FormFiller({
     setLastSavedSubmission(null);
     setSavedNotice(false);
     setErrorMsg('');
+    hasUnsavedRef.current = false;
     setHasUnsavedChanges(false);
     clearDraftStorage();
     setResetModalOpen(false);
   };
 
   const handleRequestBack = () => {
-    if (hasUnsavedChanges) {
+    if (hasUnsavedRef.current) {
       setExitTargetAction('back');
       setExitModalOpen(true);
     } else {
@@ -289,6 +313,7 @@ export default function FormFiller({
 
   const executePendingExit = () => {
     setExitModalOpen(false);
+    historyGuardPushedRef.current = false;
     if (exitTargetAction === 'nav') {
       onCompleteNav?.();
     } else {
@@ -297,25 +322,15 @@ export default function FormFiller({
   };
 
   const handleSaveDraftAndExit = () => {
-    try {
-      localStorage.setItem(
-        draftKey,
-        JSON.stringify({
-          headerValues,
-          answers,
-          generalNotes,
-          updatedAt: new Date().toISOString(),
-        })
-      );
-    } catch {
-      // Ignorar
-    }
+    persistDraftNow(headerValues, answers, generalNotes);
+    hasUnsavedRef.current = false;
     setHasUnsavedChanges(false);
     executePendingExit();
   };
 
   const handleDiscardAndExit = () => {
     clearDraftStorage();
+    hasUnsavedRef.current = false;
     setHasUnsavedChanges(false);
     executePendingExit();
   };
@@ -345,6 +360,7 @@ export default function FormFiller({
       const submission = buildCurrentSubmission();
       await onSaveSubmission(submission);
       setLastSavedSubmission(submission);
+      hasUnsavedRef.current = false;
       setHasUnsavedChanges(false);
       clearDraftStorage();
       setSavedNotice(true);
@@ -774,10 +790,7 @@ export default function FormFiller({
                 rows={3}
                 value={generalNotes}
                 onInput={autoResizeTextarea}
-                onChange={(e) => {
-                  markDirty();
-                  setGeneralNotes(e.target.value);
-                }}
+                onChange={(e) => updateGeneralNotes(e.target.value)}
                 placeholder="Describe cualquier incidente encontrado y cómo fue resuelto..."
                 className="w-full px-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 resize-none overflow-hidden"
               />
