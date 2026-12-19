@@ -3,8 +3,6 @@ import {
   ShieldCheck,
   ArrowRight,
   Layers,
-  Cloud,
-  HardDrive,
   Smartphone,
   Sparkles,
   CheckCircle2,
@@ -94,7 +92,7 @@ export default function App() {
 
   const handleSaveForm = async (form) => {
     const res = await saveForm(form);
-    if (res.error) setSyncError(`Error al guardar formulario en Supabase: ${res.error}`);
+    if (res.error) setSyncError(`Error al guardar formulario en la base de datos: ${res.error}`);
     else setSyncError('');
     const refreshed = await getForms();
     setForms(refreshed.data);
@@ -102,14 +100,14 @@ export default function App() {
 
   const handleDeleteForm = async (formId) => {
     const res = await deleteForm(formId);
-    if (res.error) setSyncError(`Error al eliminar formulario en Supabase: ${res.error}`);
+    if (res.error) setSyncError(`Error al eliminar formulario en la base de datos: ${res.error}`);
     const refreshed = await getForms();
     setForms(refreshed.data);
   };
 
   const handleSaveSubmission = async (submission) => {
     const res = await saveSubmission(submission);
-    if (res.error) setSyncError(`Error al guardar respuesta en Supabase: ${res.error}`);
+    if (res.error) setSyncError(`Error al guardar respuesta en la base de datos: ${res.error}`);
     else setSyncError('');
     const refreshed = await getSubmissions();
     setSubmissions(refreshed.data);
@@ -117,7 +115,7 @@ export default function App() {
 
   const handleDeleteSubmission = async (submissionId) => {
     const res = await deleteSubmission(submissionId);
-    if (res.error) setSyncError(`Error al eliminar respuesta en Supabase: ${res.error}`);
+    if (res.error) setSyncError(`Error al eliminar respuesta en la base de datos: ${res.error}`);
     const refreshed = await getSubmissions();
     setSubmissions(refreshed.data);
   };
@@ -127,6 +125,8 @@ export default function App() {
     setView('fill');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  const isDbConnected = isSupabaseConfigured && !syncError;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
@@ -156,27 +156,30 @@ export default function App() {
 
           {/* Controles derechos */}
           <div className="flex items-center gap-2">
+            {/* Indicador discreto de conexión a BD */}
             <span
-              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                isSupabaseConfigured && !syncError
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-amber-50 text-amber-700 border-amber-200'
-              }`}
+              className="inline-flex items-center justify-center p-1.5"
               title={
-                isSupabaseConfigured
-                  ? syncError || 'Conectado a Supabase'
-                  : 'Modo local (agrega tus llaves en .env para conectar Supabase)'
+                isDbConnected
+                  ? 'Conectado a la base de datos'
+                  : syncError || 'Sin conexión a la base de datos'
+              }
+              aria-label={
+                isDbConnected
+                  ? 'Conectado a la base de datos'
+                  : 'Sin conexión a la base de datos'
               }
             >
-              {isSupabaseConfigured && !syncError ? (
-                <>
-                  <Cloud className="w-3.5 h-3.5" /> Supabase Activo
-                </>
-              ) : (
-                <>
-                  <HardDrive className="w-3.5 h-3.5" /> {syncError ? 'Error BD' : 'Modo Local'}
-                </>
-              )}
+              <span className="relative flex h-2.5 w-2.5">
+                {isDbConnected && (
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                )}
+                <span
+                  className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                    isDbConnected ? 'bg-emerald-500' : 'bg-amber-400'
+                  }`}
+                />
+              </span>
             </span>
 
             {installPrompt && (
@@ -219,13 +222,13 @@ export default function App() {
         </div>
       </header>
 
-      {/* Banner de alerta si Supabase devuelve error */}
+      {/* Banner de alerta si la base de datos devuelve error */}
       {syncError && (
         <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 no-print">
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 text-xs font-semibold text-amber-800">
             <span className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
-              Supabase reportó un aviso: {syncError}
+              Aviso de sincronización: {syncError}
             </span>
             <button
               type="button"
