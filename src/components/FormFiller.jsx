@@ -15,9 +15,13 @@ import {
   FileClock,
   Trash2,
   X,
+  Camera,
+  ImagePlus,
+  Loader2,
 } from 'lucide-react';
 import RoomSelector from './RoomSelector';
 import DatePickerField from './DatePickerField';
+import { uploadQuestionPhoto } from '../lib/photos';
 
 function autoResizeTextarea(e) {
   e.target.style.height = 'auto';
@@ -63,15 +67,18 @@ export default function FormFiller({
   const [lastSavedSubmission, setLastSavedSubmission] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
+  // Estados de fotos
+  const [uploadingItemId, setUploadingItemId] = useState(null);
+  const [lightboxPhoto, setLightboxPhoto] = useState(null);
+
   // Estados de borrador y modales propios del sistema
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [draftSavedAt, setDraftSavedAt] = useState(null);
   const [foundDraft, setFoundDraft] = useState(null);
   const [exitModalOpen, setExitModalOpen] = useState(false);
-  const [exitTargetAction, setExitTargetAction] = useState(null); // 'back' | 'nav'
+  const [exitTargetAction, setExitTargetAction] = useState(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
 
-  // Referencias siempre actualizadas para evitar cierres obsoletos en popstate
   const hasUnsavedRef = useRef(false);
   const onBackRef = useRef(onBack);
   const historyGuardPushedRef = useRef(false);
@@ -84,7 +91,6 @@ export default function FormFiller({
     onBackRef.current = onBack;
   }, [onBack]);
 
-  // Función de guardado inmediato en localStorage (sin retraso)
   const persistDraftNow = (nextHeader, nextAnswers, nextNotes) => {
     try {
       const nowIso = new Date().toISOString();
@@ -103,7 +109,6 @@ export default function FormFiller({
     }
   };
 
-  // 1. Verificar si existe un borrador previo al abrir el formulario
   useEffect(() => {
     try {
       const raw = localStorage.getItem(draftKey);
@@ -118,7 +123,6 @@ export default function FormFiller({
     }
   }, [draftKey]);
 
-  // 2. Interceptar navegación desde el menú superior de App.jsx
   useEffect(() => {
     if (!pendingNav) return;
     if (hasUnsavedRef.current) {
@@ -129,7 +133,6 @@ export default function FormFiller({
     }
   }, [pendingNav, onCompleteNav]);
 
-  // 3. Interceptar botón Atrás del navegador / dispositivo móvil (una sola vez por formulario)
   useEffect(() => {
     if (!historyGuardPushedRef.current) {
       window.history.pushState({ managerformsGuard: form.id }, '');
@@ -153,7 +156,6 @@ export default function FormFiller({
     };
   }, [form.id]);
 
-  // 4. Respaldo si el usuario recarga o cierra la pestaña directamente
   useEffect(() => {
     const handleBeforeUnload = (e) => {
       if (!hasUnsavedRef.current) return;
@@ -164,7 +166,6 @@ export default function FormFiller({
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, []);
 
-  // Cálculo de progreso
   const { totalItems, completedItems, progressPercent } = useMemo(() => {
     let total = 0;
     let done = 0;
@@ -240,6 +241,55 @@ export default function FormFiller({
     markDirty();
     setGeneralNotes(val);
     persistDraftNow(headerValues, answers, val);
+  };
+
+  // Manejo de fotos ilimitadas por pregunta
+  const handleAddPhotos = async (itemId, fileList) => {
+    const files = Array.from(fileList || []).filter((f) => f.type.startsWith('image/'));
+    if (files.length === 0) return;
+
+    setUploadingItemId(itemId);
+    try {
+      const uploaded = [];
+      for (const file of files) {
+        const photoObj = await uploadQuestionPhoto(file, form.id, itemId);
+        uploaded.push(photoObj);
+      }
+
+      markDirty();
+      setAnswers((prev) => {
+        const currentPhotosMap = prev.__photos || {};
+        const existingList = currentPhotosMap[itemId] || [];
+        const nextAnswers = {
+          ...prev,
+          __photos: {
+            ...currentPhotosMap,
+            [itemId]: [...existingList, ...uploaded],
+          },
+        };
+        persistDraftNow(headerValues, nextAnswers, generalNotes);
+        return nextAnswers;
+      });
+    } finally {
+      setUploadingItemId(null);
+    }
+  };
+
+  const handleRemovePhoto = (itemId, photoId) => {
+    markDirty();
+    setAnswers((prev) => {
+      const currentPhotosMap = prev.__photos || {};
+      const updatedList = (currentPhotosMap[itemId] || []).filter((p) => p.id !== photoId);
+      const nextAnswers = {
+        ...prev,
+        __photos: {
+          ...currentPhotosMap,
+          [itemId]: updatedList,
+        },
+      };
+      persistDraftNow(headerValues, nextAnswers, generalNotes);
+      return nextAnswers;
+    });
   };
 
   const buildCurrentSubmission = () => {
@@ -375,6 +425,8 @@ export default function FormFiller({
     onOpenDownload(payload);
   };
 
+  const photosMap = answers.__photos || {};
+
   return (
     <div className="max-w-5xl mx-auto pb-16">
       {/* Barra superior de acciones */}
@@ -469,7 +521,7 @@ export default function FormFiller({
           </div>
         )}
 
-        {/* Campos de Cabecera (Habitación, Fecha, Completado por) */}
+        {/* Campos de Cabecera */}
         <div className="px-6 sm:px-10 py-7 bg-slate-50/70 border-b border-slate-200/80">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {(form.header_fields || []).map((field) => {
@@ -529,7 +581,7 @@ export default function FormFiller({
           </div>
         </div>
 
-        {/* Nota de criterio de verificación con acento naranja del documento */}
+        {/* Nota de criterio de verificación */}
         {form.column_header_note && (
           <div className="px-6 sm:px-10 py-3 bg-orange-50/80 border-b border-orange-200/80 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
             <span className="text-[#D9531E] uppercase tracking-wide">Elementos / Área</span>
@@ -552,7 +604,7 @@ export default function FormFiller({
                 key={section.id}
                 className="rounded-2xl border border-slate-200/90 overflow-hidden bg-white shadow-sm"
               >
-                {/* Encabezado de sección en naranja IHG */}
+                {/* Encabezado de sección */}
                 <div className="px-5 py-3.5 bg-orange-50/40 border-b border-orange-100 flex flex-wrap items-center justify-between gap-3">
                   <h2 className="text-base font-extrabold text-[#D9531E] tracking-tight">
                     {section.title}
@@ -577,11 +629,13 @@ export default function FormFiller({
                 <div className="divide-y divide-slate-100">
                   {(section.items || []).map((item) => {
                     const ans = answers[item.id];
+                    const itemPhotos = photosMap[item.id] || [];
+                    const isUploadingThis = uploadingItemId === item.id;
 
                     return (
                       <div
                         key={item.id}
-                        className={`p-4 sm:px-5 transition-colors ${
+                        className={`p-4 sm:px-5 transition-colors space-y-3 ${
                           item.type === 'checkbox_comment' && ans?.checked
                             ? 'bg-emerald-50/35'
                             : 'hover:bg-slate-50/60'
@@ -772,6 +826,84 @@ export default function FormFiller({
                             </div>
                           </div>
                         )}
+
+                        {/* Barra de evidencia fotográfica (Tomar foto / Adjuntar) */}
+                        <div className="flex flex-wrap items-center gap-2 pt-1 no-print">
+                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer transition-all">
+                            <Camera className="w-3.5 h-3.5" />
+                            <span>Tomar foto</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              className="hidden"
+                              onChange={(e) => {
+                                handleAddPhotos(item.id, e.target.files);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+
+                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer transition-all">
+                            <ImagePlus className="w-3.5 h-3.5" />
+                            <span>Adjuntar fotos</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              className="hidden"
+                              onChange={(e) => {
+                                handleAddPhotos(item.id, e.target.files);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+
+                          {isUploadingThis && (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              Procesando...
+                            </span>
+                          )}
+
+                          {itemPhotos.length > 0 && !isUploadingThis && (
+                            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                              {itemPhotos.length} {itemPhotos.length === 1 ? 'foto' : 'fotos'}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Cuadrícula organizada de fotos adjuntas */}
+                        {itemPhotos.length > 0 && (
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 pt-1">
+                            {itemPhotos.map((photo, idx) => (
+                              <div
+                                key={photo.id}
+                                className="group relative rounded-xl overflow-hidden border border-slate-200 bg-slate-100 aspect-[4/3]"
+                              >
+                                <img
+                                  src={photo.url}
+                                  alt={`Evidencia ${idx + 1} - ${item.label}`}
+                                  onClick={() =>
+                                    setLightboxPhoto({
+                                      url: photo.url,
+                                      title: `${item.label} — Foto ${idx + 1}`,
+                                    })
+                                  }
+                                  className="w-full h-full object-cover cursor-pointer group-hover:scale-105 transition-transform duration-200"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemovePhoto(item.id, photo.id)}
+                                  className="absolute top-1.5 right-1.5 p-1 rounded-lg bg-slate-900/75 text-white hover:bg-rose-600 transition-colors no-print"
+                                  title="Eliminar foto"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -780,7 +912,7 @@ export default function FormFiller({
             );
           })}
 
-          {/* Notas generales con etiqueta naranja IHG */}
+          {/* Notas generales */}
           {form.include_general_notes && (
             <div className="rounded-2xl border border-orange-200/80 bg-orange-50/30 p-5">
               <label className="block text-sm font-extrabold text-[#D9531E] mb-2">
@@ -846,6 +978,37 @@ export default function FormFiller({
           </div>
         </div>
       </form>
+
+      {/* ================= MODAL VISTA AMPLIADA DE FOTO ================= */}
+      {lightboxPhoto && (
+        <div
+          onClick={() => setLightboxPhoto(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-4xl w-full bg-white rounded-3xl overflow-hidden shadow-2xl"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+              <p className="text-sm font-bold text-slate-800 truncate">{lightboxPhoto.title}</p>
+              <button
+                type="button"
+                onClick={() => setLightboxPhoto(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 bg-slate-900 flex items-center justify-center max-h-[80vh]">
+              <img
+                src={lightboxPhoto.url}
+                alt={lightboxPhoto.title}
+                className="max-h-[74vh] w-auto object-contain rounded-xl"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ================= MODAL 1: RECUPERAR BORRADOR ================= */}
       {foundDraft && (
@@ -953,7 +1116,7 @@ export default function FormFiller({
                 ¿Limpiar todo el formulario?
               </h3>
               <p className="text-sm text-slate-600 mt-1.5">
-                Se borrarán todas las casillas marcadas, comentarios y el borrador guardado de este formulario.
+                Se borrarán todas las casillas marcadas, comentarios, fotos y el borrador guardado de este formulario.
               </p>
             </div>
             <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2.5">

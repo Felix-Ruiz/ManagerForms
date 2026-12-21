@@ -47,10 +47,30 @@ function buildFileBase(submission) {
   return `${titleSlug}${roomPart}${datePart}`;
 }
 
-export function exportToPDF(submission) {
+async function loadPhotoAsDataUrl(url) {
+  if (!url) return null;
+  if (url.startsWith('data:image/')) return url;
+
+  try {
+    const response = await fetch(url, { mode: 'cors' });
+    const blob = await response.blob();
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(reader.result);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function exportToPDF(submission) {
   const form = submission.form_snapshot;
+  const photosMap = submission.answers?.__photos || {};
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
 
   // Encabezado superior
   doc.setFillColor(15, 23, 42);
@@ -64,7 +84,7 @@ export function exportToPDF(submission) {
   if (form.subtitle) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
-    doc.setTextColor(199, 210, 254);
+    doc.setTextColor(253, 186, 116);
     doc.text(form.subtitle, 40, 56);
   }
 
@@ -98,14 +118,16 @@ export function exportToPDF(submission) {
 
   // Secciones e ítems
   const tableBody = [];
+  const questionsWithPhotos = [];
+
   (form.sections || []).forEach((section) => {
     tableBody.push([
       {
         content: section.title.toUpperCase(),
         colSpan: 3,
         styles: {
-          fillColor: [224, 231, 255],
-          textColor: [49, 46, 129],
+          fillColor: [255, 237, 213],
+          textColor: [217, 83, 30],
           fontStyle: 'bold',
           fontSize: 9.5,
         },
@@ -114,7 +136,20 @@ export function exportToPDF(submission) {
 
     (section.items || []).forEach((item) => {
       const formatted = formatAnswerDisplay(item, submission.answers?.[item.id]);
-      tableBody.push([item.label, formatted.status, formatted.comment || '—']);
+      const itemPhotos = photosMap[item.id] || [];
+      if (itemPhotos.length > 0) {
+        questionsWithPhotos.push({
+          sectionTitle: section.title,
+          itemLabel: item.label,
+          photos: itemPhotos,
+        });
+      }
+      const photoTag = itemPhotos.length > 0 ? `\n[${itemPhotos.length} foto(s) adjunta(s)]` : '';
+      tableBody.push([
+        item.label,
+        formatted.status,
+        `${formatted.comment || '—'}${photoTag}`.trim(),
+      ]);
     });
   });
 
@@ -153,7 +188,7 @@ export function exportToPDF(submission) {
       head: [[form.general_notes_label || 'Notas generales']],
       body: [[submission.general_notes?.trim() || 'Sin novedades registradas.']],
       theme: 'grid',
-      headStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+      headStyles: { fillColor: [255, 237, 213], textColor: [217, 83, 30], fontStyle: 'bold' },
       styles: { fontSize: 9, cellPadding: 8, textColor: [30, 41, 59] },
       margin: { left: 40, right: 40 },
     });
@@ -162,7 +197,7 @@ export function exportToPDF(submission) {
 
   // Leyendas y copyright
   if ((form.footer_notes && form.footer_notes.length > 0) || form.copyright) {
-    if (currentY > doc.internal.pageSize.getHeight() - 90) {
+    if (currentY > pageHeight - 90) {
       doc.addPage();
       currentY = 48;
     }
@@ -182,11 +217,72 @@ export function exportToPDF(submission) {
     }
   }
 
+  // ================= EVIDENCIA FOTOGRÁFICA EN TAMAÑO GRANDE =================
+  if (questionsWithPhotos.length > 0) {
+    doc.addPage();
+    let y = 48;
+    const marginX = 40;
+    const usableWidth = pageWidth - marginX * 2;
+
+    doc.setFillColor(15, 23, 42);
+    doc.roundedRect(marginX, y - 16, usableWidth, 34, 6, 6, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.text('EVIDENCIA FOTOGRÁFICA POR PREGUNTA', marginX + 14, y + 6);
+    y += 38;
+
+    for (const group of questionsWithPhotos) {
+      // Encabezado de la pregunta
+      if (y > pageHeight - 280) {
+        doc.addPage();
+        y = 48;
+      }
+
+      doc.setFillColor(255, 237, 213);
+      doc.roundedRect(marginX, y, usableWidth, 26, 4, 4, 'F');
+      doc.setTextColor(217, 83, 30);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      const headerText = `${group.sectionTitle.toUpperCase()}  —  ${group.itemLabel} (${group.photos.length})`;
+      doc.text(doc.splitTextToSize(headerText, usableWidth - 16)[0], marginX + 10, y + 17);
+      y += 36;
+
+      for (const photo of group.photos) {
+        const dataUrl = await loadPhotoAsDataUrl(photo.url);
+        if (!dataUrl) continue;
+
+        const origW = photo.width || 1200;
+        const origH = photo.height || 900;
+        const maxImgW = usableWidth;
+        const maxImgH = 320;
+        const ratio = Math.min(maxImgW / origW, maxImgH / origH);
+        const drawW = origW * ratio;
+        const drawH = origH * ratio;
+
+        if (y + drawH + 20 > pageHeight - 36) {
+          doc.addPage();
+          y = 48;
+        }
+
+        const drawX = marginX + (usableWidth - drawW) / 2;
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(1);
+        doc.rect(drawX - 2, y - 2, drawW + 4, drawH + 4);
+        doc.addImage(dataUrl, 'JPEG', drawX, y, drawW, drawH);
+        y += drawH + 18;
+      }
+
+      y += 8;
+    }
+  }
+
   doc.save(`${buildFileBase(submission)}.pdf`);
 }
 
 export function exportToExcel(submission) {
   const form = submission.form_snapshot;
+  const photosMap = submission.answers?.__photos || {};
   const rows = [
     ['FORMULARIO', form.title],
     ['SUBTÍTULO', form.subtitle || ''],
@@ -199,12 +295,13 @@ export function exportToExcel(submission) {
   });
 
   rows.push([]);
-  rows.push(['Sección', 'Elemento / Pregunta', 'Estado / Respuesta', 'Comentarios']);
+  rows.push(['Sección', 'Elemento / Pregunta', 'Estado / Respuesta', 'Comentarios', 'Fotos']);
 
   (form.sections || []).forEach((section) => {
     (section.items || []).forEach((item) => {
       const formatted = formatAnswerDisplay(item, submission.answers?.[item.id]);
-      rows.push([section.title, item.label, formatted.status, formatted.comment]);
+      const photoUrls = (photosMap[item.id] || []).map((p) => p.url).join(' | ');
+      rows.push([section.title, item.label, formatted.status, formatted.comment, photoUrls]);
     });
   });
 
@@ -214,7 +311,7 @@ export function exportToExcel(submission) {
   }
 
   const worksheet = XLSX.utils.aoa_to_sheet(rows);
-  worksheet['!cols'] = [{ wch: 24 }, { wch: 48 }, { wch: 22 }, { wch: 45 }];
+  worksheet['!cols'] = [{ wch: 24 }, { wch: 48 }, { wch: 22 }, { wch: 45 }, { wch: 40 }];
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Respuesta');
@@ -223,6 +320,7 @@ export function exportToExcel(submission) {
 
 export function exportToWord(submission) {
   const form = submission.form_snapshot;
+  const photosMap = submission.answers?.__photos || {};
 
   const headerHtml = (form.header_fields || [])
     .map(
@@ -236,15 +334,25 @@ export function exportToWord(submission) {
       const itemsHtml = (section.items || [])
         .map((item) => {
           const formatted = formatAnswerDisplay(item, submission.answers?.[item.id]);
+          const itemPhotos = photosMap[item.id] || [];
+          const photosHtml = itemPhotos.length
+            ? `<div style="margin-top:8px;">${itemPhotos
+                .map(
+                  (p) =>
+                    `<img src="${p.url}" style="max-width:420px;width:100%;height:auto;margin-top:6px;border:1px solid #cbd5e1;display:block;" />`
+                )
+                .join('')}</div>`
+            : '';
+
           return `<tr>
             <td style="padding:7px;border:1px solid #cbd5e1;">${item.label}</td>
             <td style="padding:7px;border:1px solid #cbd5e1;text-align:center;">${formatted.status}</td>
-            <td style="padding:7px;border:1px solid #cbd5e1;">${formatted.comment || '—'}</td>
+            <td style="padding:7px;border:1px solid #cbd5e1;">${formatted.comment || '—'}${photosHtml}</td>
           </tr>`;
         })
         .join('');
 
-      return `<tr><td colspan="3" style="background:#e0e7ff;color:#312e81;font-weight:bold;padding:8px;border:1px solid #cbd5e1;">${section.title.toUpperCase()}</td></tr>${itemsHtml}`;
+      return `<tr><td colspan="3" style="background:#ffedd5;color:#d9531e;font-weight:bold;padding:8px;border:1px solid #cbd5e1;">${section.title.toUpperCase()}</td></tr>${itemsHtml}`;
     })
     .join('');
 
@@ -259,14 +367,14 @@ export function exportToWord(submission) {
       <head><meta charset="utf-8"><title>${form.title}</title></head>
       <body style="font-family:Calibri,Arial,sans-serif;color:#0f172a;">
         <h1 style="margin-bottom:4px;color:#0f172a;">${form.title}</h1>
-        <p style="margin-top:0;color:#4f46e5;font-weight:bold;">${form.subtitle || ''}</p>
+        <p style="margin-top:0;color:#d9531e;font-weight:bold;">${form.subtitle || ''}</p>
         <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">${headerHtml}</table>
         <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
           <thead>
             <tr style="background:#1e293b;color:#ffffff;">
               <th style="padding:8px;border:1px solid #1e293b;text-align:left;">Elemento / Pregunta</th>
               <th style="padding:8px;border:1px solid #1e293b;text-align:center;">Estado / Respuesta</th>
-              <th style="padding:8px;border:1px solid #1e293b;text-align:left;">Comentarios</th>
+              <th style="padding:8px;border:1px solid #1e293b;text-align:left;">Comentarios y Evidencia</th>
             </tr>
           </thead>
           <tbody>${sectionsHtml}</tbody>
@@ -274,7 +382,7 @@ export function exportToWord(submission) {
         ${
           form.include_general_notes
             ? `<div style="border:1px solid #cbd5e1;padding:10px;margin-bottom:16px;">
-                <strong>${form.general_notes_label || 'Notas'}:</strong>
+                <strong style="color:#d9531e;">${form.general_notes_label || 'Notas'}:</strong>
                 <p style="margin-top:6px;">${submission.general_notes || 'Sin novedades.'}</p>
               </div>`
             : ''
