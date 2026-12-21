@@ -2,7 +2,7 @@ export const DEFAULT_IHG_FORM = {
   id: 'ihg-room-checklist-5s',
   title: 'Lista de verificación de las habitaciones',
   subtitle: 'PROGRAMA DE LIMPIEZA 5-S IHG WAY OF CLEAN',
-  description: 'Guardar en un archivo organizado.',
+  description: '',
   category: 'Hotelería y Limpieza',
   column_header_note: '(Garantizar la limpieza, el funcionamiento y el estado)*',
   header_fields: [

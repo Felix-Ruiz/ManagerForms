@@ -48,32 +48,64 @@ function buildFileBase(submission) {
   return `${titleSlug}${roomPart}${datePart}`;
 }
 
-function blobToJpegDataUrl(blob) {
+function renderImageToJpeg(img) {
+  const maxWidth = 1400;
+  let width = img.naturalWidth || img.width || 1200;
+  let height = img.naturalHeight || img.height || 900;
+
+  if (width > maxWidth) {
+    height = Math.round((height * maxWidth) / width);
+    width = maxWidth;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  return {
+    dataUrl: canvas.toDataURL('image/jpeg', 0.88),
+    width,
+    height,
+  };
+}
+
+function blobToCanvasJpeg(blob) {
   return new Promise((resolve, reject) => {
-    const jpegBlob = new Blob([blob], { type: 'image/jpeg' });
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('No se pudo convertir el blob a base64'));
+    const objectUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const result = renderImageToJpeg(img);
+        resolve(result);
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
       }
     };
-    reader.onerror = () => reject(new Error('Error leyendo blob de imagen'));
-    reader.readAsDataURL(jpegBlob);
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('No se pudo decodificar la imagen desde el blob'));
+    };
+    img.src = objectUrl;
   });
 }
 
-function getDataUrlDimensions(dataUrl) {
-  return new Promise((resolve) => {
+function dataUrlToCanvasJpeg(dataUrl) {
+  return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
-      resolve({
-        width: img.naturalWidth || img.width || 1200,
-        height: img.naturalHeight || img.height || 900,
-      });
+      try {
+        resolve(renderImageToJpeg(img));
+      } catch (err) {
+        reject(err);
+      }
     };
-    img.onerror = () => resolve({ width: 1200, height: 900 });
+    img.onerror = () => reject(new Error('No se pudo decodificar el dataURL'));
     img.src = dataUrl;
   });
 }
@@ -83,11 +115,14 @@ async function loadPhotoForPdf(url) {
 
   // Caso 1: ya es un dataURL local (base64)
   if (url.startsWith('data:image/')) {
-    const dims = await getDataUrlDimensions(url);
-    return { dataUrl: url, width: dims.width, height: dims.height };
+    try {
+      return await dataUrlToCanvasJpeg(url);
+    } catch {
+      return { dataUrl: url, width: 1200, height: 900 };
+    }
   }
 
-  // Caso 2: descarga directa desde Supabase Storage (evita bloqueos CORS del navegador)
+  // Caso 2: descarga directa desde Supabase Storage (evita bloqueos CORS)
   const storageMarker = '/storage/v1/object/public/form-photos/';
   if (supabase && url.includes(storageMarker)) {
     try {
@@ -98,9 +133,7 @@ async function loadPhotoForPdf(url) {
         .download(filePath);
 
       if (!error && blob) {
-        const dataUrl = await blobToJpegDataUrl(blob);
-        const dims = await getDataUrlDimensions(dataUrl);
-        return { dataUrl, width: dims.width, height: dims.height };
+        return await blobToCanvasJpeg(blob);
       }
     } catch (err) {
       console.warn('Descarga vía Supabase Storage falló, intentando fetch:', err);
@@ -113,9 +146,7 @@ async function loadPhotoForPdf(url) {
     const response = await fetch(cacheBuster, { mode: 'cors', cache: 'no-store' });
     if (response.ok) {
       const blob = await response.blob();
-      const dataUrl = await blobToJpegDataUrl(blob);
-      const dims = await getDataUrlDimensions(dataUrl);
-      return { dataUrl, width: dims.width, height: dims.height };
+      return await blobToCanvasJpeg(blob);
     }
   } catch (err) {
     console.error('No se pudo cargar la foto para el PDF:', url, err);
