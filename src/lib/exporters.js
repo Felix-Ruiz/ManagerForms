@@ -47,20 +47,84 @@ function buildFileBase(submission) {
   return `${titleSlug}${roomPart}${datePart}`;
 }
 
-async function loadPhotoAsDataUrl(url) {
-  if (!url) return null;
-  if (url.startsWith('data:image/')) return url;
+function imageElementToJpeg(img) {
+  const maxWidth = 1400;
+  let width = img.naturalWidth || img.width || 1200;
+  let height = img.naturalHeight || img.height || 900;
 
+  if (width > maxWidth) {
+    height = Math.round((height * maxWidth) / width);
+    width = maxWidth;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  return {
+    dataUrl: canvas.toDataURL('image/jpeg', 0.88),
+    width,
+    height,
+  };
+}
+
+function loadImageFromSrc(src, useCors = true) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    if (useCors) img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        resolve(imageElementToJpeg(img));
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => reject(new Error('No se pudo cargar la imagen'));
+    img.src = src;
+  });
+}
+
+async function loadPhotoForPdf(url) {
+  if (!url) return null;
+
+  // Caso 1: ya es un dataURL local
+  if (url.startsWith('data:image/')) {
+    try {
+      return await loadImageFromSrc(url, false);
+    } catch {
+      return { dataUrl: url, width: 1200, height: 900 };
+    }
+  }
+
+  // Caso 2: URL remota (Supabase Storage) vía fetch sin caché opaca
   try {
-    const response = await fetch(url, { mode: 'cors' });
-    const blob = await response.blob();
-    return await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    });
-  } catch {
+    const cacheBuster = url.includes('?') ? `${url}&t=${Date.now()}` : `${url}?t=${Date.now()}`;
+    const response = await fetch(cacheBuster, { mode: 'cors', cache: 'no-store' });
+    if (response.ok) {
+      const blob = await response.blob();
+      if (blob.type.startsWith('image/')) {
+        const objectUrl = URL.createObjectURL(blob);
+        try {
+          const result = await loadImageFromSrc(objectUrl, false);
+          return result;
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Fetch de foto falló, intentando método alternativo:', err);
+  }
+
+  // Caso 3: respaldo directo con <img> + crossOrigin
+  try {
+    return await loadImageFromSrc(url, true);
+  } catch (err) {
+    console.error('No se pudo incrustar la foto en el PDF:', url, err);
     return null;
   }
 }
@@ -233,7 +297,6 @@ export async function exportToPDF(submission) {
     y += 38;
 
     for (const group of questionsWithPhotos) {
-      // Encabezado de la pregunta
       if (y > pageHeight - 280) {
         doc.addPage();
         y = 48;
@@ -249,11 +312,11 @@ export async function exportToPDF(submission) {
       y += 36;
 
       for (const photo of group.photos) {
-        const dataUrl = await loadPhotoAsDataUrl(photo.url);
-        if (!dataUrl) continue;
+        const loaded = await loadPhotoForPdf(photo.url);
+        if (!loaded?.dataUrl) continue;
 
-        const origW = photo.width || 1200;
-        const origH = photo.height || 900;
+        const origW = loaded.width || photo.width || 1200;
+        const origH = loaded.height || photo.height || 900;
         const maxImgW = usableWidth;
         const maxImgH = 320;
         const ratio = Math.min(maxImgW / origW, maxImgH / origH);
@@ -266,11 +329,15 @@ export async function exportToPDF(submission) {
         }
 
         const drawX = marginX + (usableWidth - drawW) / 2;
-        doc.setDrawColor(226, 232, 240);
-        doc.setLineWidth(1);
-        doc.rect(drawX - 2, y - 2, drawW + 4, drawH + 4);
-        doc.addImage(dataUrl, 'JPEG', drawX, y, drawW, drawH);
-        y += drawH + 18;
+        try {
+          doc.setDrawColor(226, 232, 240);
+          doc.setLineWidth(1);
+          doc.rect(drawX - 2, y - 2, drawW + 4, drawH + 4);
+          doc.addImage(loaded.dataUrl, 'JPEG', drawX, y, drawW, drawH);
+          y += drawH + 18;
+        } catch (err) {
+          console.error('Error agregando imagen al PDF:', err);
+        }
       }
 
       y += 8;
