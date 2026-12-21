@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
+import { supabase } from './supabase';
 
 function sanitizeFileName(name) {
   return (name || 'formulario')
@@ -47,86 +48,80 @@ function buildFileBase(submission) {
   return `${titleSlug}${roomPart}${datePart}`;
 }
 
-function imageElementToJpeg(img) {
-  const maxWidth = 1400;
-  let width = img.naturalWidth || img.width || 1200;
-  let height = img.naturalHeight || img.height || 900;
-
-  if (width > maxWidth) {
-    height = Math.round((height * maxWidth) / width);
-    width = maxWidth;
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
-  ctx.drawImage(img, 0, 0, width, height);
-
-  return {
-    dataUrl: canvas.toDataURL('image/jpeg', 0.88),
-    width,
-    height,
-  };
-}
-
-function loadImageFromSrc(src, useCors = true) {
+function blobToJpegDataUrl(blob) {
   return new Promise((resolve, reject) => {
-    const img = new Image();
-    if (useCors) img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        resolve(imageElementToJpeg(img));
-      } catch (err) {
-        reject(err);
+    const jpegBlob = new Blob([blob], { type: 'image/jpeg' });
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('No se pudo convertir el blob a base64'));
       }
     };
-    img.onerror = () => reject(new Error('No se pudo cargar la imagen'));
-    img.src = src;
+    reader.onerror = () => reject(new Error('Error leyendo blob de imagen'));
+    reader.readAsDataURL(jpegBlob);
+  });
+}
+
+function getDataUrlDimensions(dataUrl) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      resolve({
+        width: img.naturalWidth || img.width || 1200,
+        height: img.naturalHeight || img.height || 900,
+      });
+    };
+    img.onerror = () => resolve({ width: 1200, height: 900 });
+    img.src = dataUrl;
   });
 }
 
 async function loadPhotoForPdf(url) {
   if (!url) return null;
 
-  // Caso 1: ya es un dataURL local
+  // Caso 1: ya es un dataURL local (base64)
   if (url.startsWith('data:image/')) {
+    const dims = await getDataUrlDimensions(url);
+    return { dataUrl: url, width: dims.width, height: dims.height };
+  }
+
+  // Caso 2: descarga directa desde Supabase Storage (evita bloqueos CORS del navegador)
+  const storageMarker = '/storage/v1/object/public/form-photos/';
+  if (supabase && url.includes(storageMarker)) {
     try {
-      return await loadImageFromSrc(url, false);
-    } catch {
-      return { dataUrl: url, width: 1200, height: 900 };
+      const rawPath = url.split(storageMarker)[1].split('?')[0];
+      const filePath = decodeURIComponent(rawPath);
+      const { data: blob, error } = await supabase.storage
+        .from('form-photos')
+        .download(filePath);
+
+      if (!error && blob) {
+        const dataUrl = await blobToJpegDataUrl(blob);
+        const dims = await getDataUrlDimensions(dataUrl);
+        return { dataUrl, width: dims.width, height: dims.height };
+      }
+    } catch (err) {
+      console.warn('Descarga vía Supabase Storage falló, intentando fetch:', err);
     }
   }
 
-  // Caso 2: URL remota (Supabase Storage) vía fetch sin caché opaca
+  // Caso 3: respaldo vía fetch sin caché
   try {
     const cacheBuster = url.includes('?') ? `${url}&t=${Date.now()}` : `${url}?t=${Date.now()}`;
     const response = await fetch(cacheBuster, { mode: 'cors', cache: 'no-store' });
     if (response.ok) {
       const blob = await response.blob();
-      if (blob.type.startsWith('image/')) {
-        const objectUrl = URL.createObjectURL(blob);
-        try {
-          const result = await loadImageFromSrc(objectUrl, false);
-          return result;
-        } finally {
-          URL.revokeObjectURL(objectUrl);
-        }
-      }
+      const dataUrl = await blobToJpegDataUrl(blob);
+      const dims = await getDataUrlDimensions(dataUrl);
+      return { dataUrl, width: dims.width, height: dims.height };
     }
   } catch (err) {
-    console.warn('Fetch de foto falló, intentando método alternativo:', err);
+    console.error('No se pudo cargar la foto para el PDF:', url, err);
   }
 
-  // Caso 3: respaldo directo con <img> + crossOrigin
-  try {
-    return await loadImageFromSrc(url, true);
-  } catch (err) {
-    console.error('No se pudo incrustar la foto en el PDF:', url, err);
-    return null;
-  }
+  return null;
 }
 
 export async function exportToPDF(submission) {
@@ -208,7 +203,8 @@ export async function exportToPDF(submission) {
           photos: itemPhotos,
         });
       }
-      const photoTag = itemPhotos.length > 0 ? `\n[${itemPhotos.length} foto(s) adjunta(s)]` : '';
+      const photoTag =
+        itemPhotos.length > 0 ? `\n[Ver ${itemPhotos.length} foto(s) en Evidencia Fotográfica]` : '';
       tableBody.push([
         item.label,
         formatted.status,
