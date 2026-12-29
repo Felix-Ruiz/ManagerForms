@@ -19,6 +19,7 @@ import {
   LogOut,
   DatabaseBackup,
   Pencil,
+  Loader2,
 } from 'lucide-react';
 import { downloadFullBackupJSON } from '../lib/storage';
 
@@ -58,10 +59,21 @@ export default function AdminPanel({
     forms[0] ? JSON.parse(JSON.stringify(forms[0])) : null
   );
   const [savedToast, setSavedToast] = useState('');
+  const [downloadingId, setDownloadingId] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterFormId, setFilterFormId] = useState('all');
   const [previewSubmission, setPreviewSubmission] = useState(null);
+
+  const handleDownloadPdf = async (sub) => {
+    if (!sub || downloadingId) return;
+    setDownloadingId(sub.id);
+    try {
+      await onOpenDownload(sub);
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   const selectFormForEdit = (form) => {
     setSelectedFormId(form.id);
@@ -295,7 +307,7 @@ export default function AdminPanel({
             <button
               type="button"
               onClick={() => setActiveTab('editor')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
                 activeTab === 'editor'
                   ? 'bg-white text-indigo-700 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -307,7 +319,7 @@ export default function AdminPanel({
             <button
               type="button"
               onClick={() => setActiveTab('history')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
                 activeTab === 'history'
                   ? 'bg-white text-indigo-700 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -324,19 +336,19 @@ export default function AdminPanel({
           <button
             type="button"
             onClick={() => downloadFullBackupJSON(forms, submissions)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition-all"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition-colors whitespace-nowrap shrink-0"
             title="Descargar copia de seguridad completa en JSON"
           >
-            <DatabaseBackup className="w-4 h-4" />
+            <DatabaseBackup className="w-4 h-4 shrink-0" />
             Backup Total
           </button>
 
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 text-xs font-bold transition-all"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 text-xs font-bold transition-colors whitespace-nowrap shrink-0"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-4 h-4 shrink-0" />
             Salir
           </button>
         </div>
@@ -354,7 +366,7 @@ export default function AdminPanel({
               <button
                 type="button"
                 onClick={handleCreateNewForm}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Nuevo
@@ -368,7 +380,7 @@ export default function AdminPanel({
                   <div
                     key={form.id}
                     onClick={() => selectFormForEdit(form)}
-                    className={`p-3.5 rounded-2xl border cursor-pointer transition-all ${
+                    className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
                       active
                         ? 'border-indigo-500 bg-indigo-50/60 shadow-sm'
                         : 'border-slate-200 bg-white hover:border-slate-300'
@@ -431,7 +443,7 @@ export default function AdminPanel({
                   <button
                     type="button"
                     onClick={handlePersistDraft}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-sm transition-all"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-sm transition-colors whitespace-nowrap shrink-0"
                   >
                     <Save className="w-4 h-4" />
                     Guardar cambios
@@ -657,7 +669,7 @@ export default function AdminPanel({
                         <button
                           type="button"
                           onClick={() => addItem(sIdx)}
-                          className="w-full py-2 rounded-xl border border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50/40 text-xs font-bold text-slate-600 hover:text-indigo-700 flex items-center justify-center gap-1.5 transition-all"
+                          className="w-full py-2 rounded-xl border border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50/40 text-xs font-bold text-slate-600 hover:text-indigo-700 flex items-center justify-center gap-1.5 transition-colors"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           Agregar pregunta a {section.title}
@@ -740,80 +752,88 @@ export default function AdminPanel({
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {filteredSubmissions.map((sub) => (
-                <div
-                  key={sub.id}
-                  className="p-5 hover:bg-slate-50/80 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-4"
-                >
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-extrabold text-slate-900">{sub.form_title}</h3>
-                      {sub.room_number && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <DoorOpen className="w-3 h-3" />
-                          Hab. {sub.room_number}
+              {filteredSubmissions.map((sub) => {
+                const isDownloading = downloadingId === sub.id;
+                return (
+                  <div
+                    key={sub.id}
+                    className="p-5 hover:bg-slate-50/80 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-extrabold text-slate-900">{sub.form_title}</h3>
+                        {sub.room_number && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <DoorOpen className="w-3 h-3" />
+                            Hab. {sub.room_number}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                        {sub.completed_by && (
+                          <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                            <User className="w-3.5 h-3.5 text-slate-400" />
+                            {sub.completed_by}
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3.5 h-3.5 text-slate-400" />
+                          {sub.inspection_date || new Date(sub.submitted_at).toLocaleDateString('es-CO')} ·{' '}
+                          {new Date(sub.submitted_at).toLocaleTimeString('es-CO', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
                         </span>
-                      )}
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-                      {sub.completed_by && (
-                        <span className="inline-flex items-center gap-1 font-medium text-slate-700">
-                          <User className="w-3.5 h-3.5 text-slate-400" />
-                          {sub.completed_by}
-                        </span>
-                      )}
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        {sub.inspection_date || new Date(sub.submitted_at).toLocaleDateString('es-CO')} ·{' '}
-                        {new Date(sub.submitted_at).toLocaleTimeString('es-CO', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewSubmission(sub)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-200 hover:border-slate-300 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Eye className="w-3.5 h-3.5 shrink-0" />
+                        Ver detalle
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onEditSubmission(sub)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Pencil className="w-3.5 h-3.5 shrink-0" />
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadPdf(sub)}
+                        disabled={Boolean(downloadingId)}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-70 shadow-sm transition-colors whitespace-nowrap shrink-0"
+                      >
+                        {isDownloading ? (
+                          <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>Descargar PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm('¿Eliminar este registro del historial? (El backup en Supabase se mantiene)')) {
+                            onDeleteSubmission(sub.id);
+                          }
+                        }}
+                        className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors shrink-0"
+                        title="Eliminar registro"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewSubmission(sub)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-200 hover:border-slate-300 transition-all"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      Ver detalle
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onEditSubmission(sub)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 hover:bg-amber-100 transition-all"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                      Editar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenDownload(sub)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-all"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Descargar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (window.confirm('¿Eliminar este registro del historial? (El backup en Supabase se mantiene)')) {
-                          onDeleteSubmission(sub.id);
-                        }
-                      }}
-                      className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-all"
-                      title="Eliminar registro"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -903,18 +923,23 @@ export default function AdminPanel({
                   setPreviewSubmission(null);
                   onEditSubmission(subToEdit);
                 }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold transition-colors whitespace-nowrap shrink-0"
               >
-                <Pencil className="w-4 h-4" />
+                <Pencil className="w-4 h-4 shrink-0" />
                 Editar registro
               </button>
               <button
                 type="button"
-                onClick={() => onOpenDownload(previewSubmission)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
+                onClick={() => handleDownloadPdf(previewSubmission)}
+                disabled={Boolean(downloadingId)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-70 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0"
               >
-                <Download className="w-4 h-4" />
-                Descargar en varios formatos
+                {downloadingId === previewSubmission.id ? (
+                  <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4 shrink-0" />
+                )}
+                <span>Descargar PDF</span>
               </button>
             </div>
           </div>

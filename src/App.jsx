@@ -17,11 +17,11 @@ import {
   saveSubmission,
   deleteSubmission,
 } from './lib/storage';
+import { exportToPDF } from './lib/exporters';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import FormFiller, { getDraftKey } from './components/FormFiller';
 import AdminPanel from './components/AdminPanel';
 import AdminLogin from './components/AdminLogin';
-import DownloadModal from './components/DownloadModal';
 
 export default function App() {
   const [view, setView] = useState('home'); // 'home' | 'fill' | 'admin'
@@ -29,7 +29,6 @@ export default function App() {
   const [submissions, setSubmissions] = useState([]);
   const [activeForm, setActiveForm] = useState(null);
   const [editingSubmission, setEditingSubmission] = useState(null);
-  const [downloadSubmission, setDownloadSubmission] = useState(null);
   const [loading, setLoading] = useState(true);
   const [syncError, setSyncError] = useState('');
   const [adminUser, setAdminUser] = useState(null);
@@ -122,6 +121,15 @@ export default function App() {
     setSubmissions(refreshed.data);
   };
 
+  const handleDirectPdfDownload = async (submission) => {
+    if (!submission) return;
+    try {
+      await exportToPDF(submission);
+    } catch (err) {
+      console.error('Error al descargar PDF:', err);
+    }
+  };
+
   const openFormToFill = (form) => {
     setEditingSubmission(null);
     setActiveForm(form);
@@ -210,7 +218,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleInstallPWA}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-all"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors"
               >
                 <Smartphone className="w-4 h-4" />
                 <span className="hidden sm:inline">Instalar App</span>
@@ -221,7 +229,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => requestViewChange('home')}
-                className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all ${
+                className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors ${
                   view === 'home' || (view === 'fill' && !editingSubmission)
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -232,7 +240,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => requestViewChange('admin')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors ${
                   view === 'admin' || (view === 'fill' && Boolean(editingSubmission))
                     ? 'bg-white text-indigo-700 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -364,7 +372,7 @@ export default function App() {
               setView(wasEditing ? 'admin' : 'home');
             }}
             onSaveSubmission={handleSaveSubmission}
-            onOpenDownload={(sub) => setDownloadSubmission(sub)}
+            onOpenDownload={handleDirectPdfDownload}
             pendingNav={pendingNav}
             onCompleteNav={() => {
               const target = pendingNav || 'home';
@@ -384,17 +392,12 @@ export default function App() {
             onDeleteForm={handleDeleteForm}
             onDeleteSubmission={handleDeleteSubmission}
             onEditSubmission={openSubmissionToEdit}
-            onOpenDownload={(sub) => setDownloadSubmission(sub)}
+            onOpenDownload={handleDirectPdfDownload}
           />
         ) : (
           <AdminLogin onSuccess={(user) => setAdminUser(user)} />
         )}
       </main>
-
-      <DownloadModal
-        submission={downloadSubmission}
-        onClose={() => setDownloadSubmission(null)}
-      />
     </div>
   );
 }

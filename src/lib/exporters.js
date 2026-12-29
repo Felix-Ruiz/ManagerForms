@@ -303,13 +303,19 @@ async function exportIHGTemplatePDF(submission) {
   const room2Data = submission.answers?.__room2;
   const hasRoom2 = Boolean(room2Data?.enabled);
 
+  // Priorizar header_values.room_number para que Columna 1 muestre SOLO la habitación 1 (sin "/")
+  const room1Only =
+    submission.header_values?.room_number ||
+    String(submission.room_number || '').split('/')[0].trim() ||
+    '';
+
   const inspections = [
     {
       index: 1,
       title: 'Habitación 1',
-      room: submission.room_number || submission.header_values?.room_number || '',
-      date: submission.inspection_date || submission.header_values?.inspection_date || '',
-      completedBy: submission.completed_by || submission.header_values?.completed_by || '',
+      room: room1Only,
+      date: submission.header_values?.inspection_date || submission.inspection_date || '',
+      completedBy: submission.header_values?.completed_by || submission.completed_by || '',
       answers: submission.answers || {},
       photosMap: submission.answers?.__photos || {},
       generalNotes: submission.general_notes || '',
@@ -608,7 +614,6 @@ async function exportIHGTemplatePDF(submission) {
 
         ensureSpace(titleWrapped.length * 12 + commentLines.length * 11.5 + 14);
 
-        // Nombre del elemento en negro + estado alineado a la derecha
         const statusW = fontRegular.widthOfTextAtSize(statusLabel, 8);
         page.drawText(statusLabel, {
           x: PAGE_W - MARGIN_X - statusW,
@@ -644,7 +649,6 @@ async function exportIHGTemplatePDF(submission) {
           y -= 4;
         }
 
-        // Fotos grandes asociadas a esta pregunta
         if (entry.photos.length > 0) {
           for (let pIdx = 0; pIdx < entry.photos.length; pIdx++) {
             const photo = entry.photos[pIdx];
@@ -691,7 +695,6 @@ async function exportIHGTemplatePDF(submission) {
           }
         }
 
-        // Separador sutil entre elementos
         page.drawLine({
           start: { x: MARGIN_X, y: y + 4 },
           end: { x: PAGE_W - MARGIN_X, y: y + 4 },
