@@ -266,7 +266,7 @@ async function loadPhotoForPdf(url) {
 }
 
 // =========================================================================
-// EXPORTADOR PDF OFICIAL IHG (100% IDÉNTICO + COMENTARIOS INLINE + 2DA HAB.)
+// EXPORTADOR PDF OFICIAL IHG (100% IDÉNTICO + ANEXO CON ESTILO ORIGINAL IHG)
 // =========================================================================
 async function exportIHGTemplatePDF(submission) {
   const response = await fetch('/templates/ihg-checklist.pdf', { cache: 'no-store' });
@@ -284,12 +284,12 @@ async function exportIHGTemplatePDF(submission) {
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const fontItalic = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
 
-  const ORANGE = rgb(217 / 255, 83 / 255, 30 / 255);
-  const ORANGE_BG = rgb(1, 237 / 255, 213 / 255);
-  const DARK = rgb(15 / 255, 23 / 255, 42 / 255);
-  const TEXT = rgb(30 / 255, 41 / 255, 59 / 255);
-  const MUTED = rgb(100 / 255, 116 / 255, 139 / 255);
-  const BORDER = rgb(226 / 255, 232 / 255, 240 / 255);
+  // Paleta exacta extraída del PDF original IHG
+  const IHG_ORANGE = rgb(0.909, 0.285, 0.061);
+  const IHG_BLACK = rgb(0, 0, 0);
+  const IHG_TEXT = rgb(0.15, 0.15, 0.15);
+  const IHG_MUTED = rgb(0.42, 0.42, 0.42);
+  const IHG_LINE = rgb(0.82, 0.82, 0.82);
 
   const setSafeText = (fieldName, value) => {
     try {
@@ -300,7 +300,6 @@ async function exportIHGTemplatePDF(submission) {
     }
   };
 
-  // Preparamos las inspecciones (Habitación 1 y, si está activa, Habitación 2)
   const room2Data = submission.answers?.__room2;
   const hasRoom2 = Boolean(room2Data?.enabled);
 
@@ -316,7 +315,7 @@ async function exportIHGTemplatePDF(submission) {
       generalNotes: submission.general_notes || '',
       textFieldMap: IHG_COL1_TEXT_FIELDS,
       checkboxMap: IHG_COL1_CHECKBOX_MAP,
-      maxInlineWidth: 138, // Espacio entre fin del checkbox Col 1 (~254) y línea divisora (~396)
+      maxInlineWidth: 138,
     },
   ];
 
@@ -332,11 +331,10 @@ async function exportIHGTemplatePDF(submission) {
       generalNotes: room2Data.general_notes || '',
       textFieldMap: IHG_COL2_TEXT_FIELDS,
       checkboxMap: IHG_COL2_CHECKBOX_MAP,
-      maxInlineWidth: 132, // Espacio entre fin del checkbox Col 2 (~416) y borde derecho (~550)
+      maxInlineWidth: 132,
     });
   }
 
-  // Recopilamos las notas que deben dibujarse en página 1 (después de flatten) y los anexos
   const inlineNotesToDraw = [];
   const annexBlocks = [];
 
@@ -373,7 +371,6 @@ async function exportIHGTemplatePDF(submission) {
           }
         }
 
-        // Decidir si el comentario cabe al lado de la casilla sin tocar la línea divisora
         const inlineFontSize = 6.8;
         const hasPhotos = itemPhotos.length > 0;
         const hasComment = cleanComment.length > 0;
@@ -420,7 +417,6 @@ async function exportIHGTemplatePDF(submission) {
           }
         }
 
-        // Si desborda o tiene fotos, enviarlo estructurado al Anexo
         if (commentOverflows || hasPhotos) {
           annexItems.push({
             sectionTitle: section.title,
@@ -446,173 +442,206 @@ async function exportIHGTemplatePDF(submission) {
     }
   }
 
-  // Aplanar el formulario oficial para fijar las casillas y textos
   pdfForm.flatten();
 
-  // Dibujar los comentarios cortos o avisos de anexo al lado de cada casilla en la página 1
   for (const note of inlineNotesToDraw) {
     firstPage.drawText(note.text, {
       x: note.x,
       y: note.y,
       size: note.fontSize,
       font: note.isReference ? fontItalic : fontRegular,
-      color: note.isReference ? ORANGE : TEXT,
+      color: note.isReference ? IHG_ORANGE : IHG_TEXT,
     });
   }
 
-  // ================= PÁGINAS ANEXAS DETALLADAS Y ESTRUCTURADAS =================
+  // ================= ANEXO COMPACTO CON ESTILO ORIGINAL IHG =================
   if (annexBlocks.length > 0) {
     const PAGE_W = 595.28;
     const PAGE_H = 841.89;
-    const MARGIN_X = 40;
+    const MARGIN_X = 48;
     const USABLE_W = PAGE_W - MARGIN_X * 2;
+    const FOOTER_Y = 30;
+
+    const drawFooter = (targetPage) => {
+      if (!form.copyright) return;
+      targetPage.drawText(sanitizeWinAnsi(form.copyright), {
+        x: MARGIN_X,
+        y: FOOTER_Y,
+        size: 6,
+        font: fontRegular,
+        color: IHG_BLACK,
+      });
+    };
+
+    const drawCentered = (targetPage, text, yPos, size, font, color) => {
+      const safe = sanitizeWinAnsi(text);
+      const w = font.widthOfTextAtSize(safe, size);
+      targetPage.drawText(safe, {
+        x: (PAGE_W - w) / 2,
+        y: yPos,
+        size,
+        font,
+        color,
+      });
+    };
 
     let page = pdfDoc.addPage([PAGE_W, PAGE_H]);
-    let y = PAGE_H - 46;
+    drawFooter(page);
+    let y = PAGE_H - 54;
 
     const ensureSpace = (neededHeight) => {
-      if (y - neededHeight < 42) {
+      if (y - neededHeight < 52) {
         page = pdfDoc.addPage([PAGE_W, PAGE_H]);
-        y = PAGE_H - 46;
+        drawFooter(page);
+        y = PAGE_H - 50;
       }
     };
 
-    // Cabecera principal del anexo
-    page.drawRectangle({
-      x: MARGIN_X,
-      y: y - 34,
-      width: USABLE_W,
-      height: 36,
-      color: DARK,
+    // Encabezado idéntico al estilo del PDF original IHG
+    drawCentered(page, 'Anexo de observaciones y evidencia', y, 16, fontBold, IHG_BLACK);
+    y -= 17;
+    drawCentered(
+      page,
+      form.subtitle || 'PROGRAMA DE LIMPIEZA 5-S IHG WAY OF CLEAN',
+      y,
+      9.5,
+      fontRegular,
+      IHG_ORANGE
+    );
+    y -= 14;
+    page.drawLine({
+      start: { x: MARGIN_X, y },
+      end: { x: PAGE_W - MARGIN_X, y },
+      thickness: 0.8,
+      color: IHG_ORANGE,
     });
-    page.drawText('ANEXO DETALLADO DE OBSERVACIONES Y EVIDENCIA FOTOGRÁFICA', {
-      x: MARGIN_X + 14,
-      y: y - 20,
-      size: 11,
-      font: fontBold,
-      color: rgb(1, 1, 1),
-    });
-    y -= 50;
+    y -= 18;
 
     for (const block of annexBlocks) {
-      ensureSpace(64);
+      ensureSpace(46);
 
-      // Encabezado de Habitación (Habitación 1 / Habitación 2)
-      page.drawRectangle({
+      // Línea compacta de datos de la habitación (estilo tabla IHG)
+      const roomTitle = sanitizeWinAnsi(`${block.title}`);
+      page.drawText(roomTitle, {
         x: MARGIN_X,
-        y: y - 26,
-        width: USABLE_W,
-        height: 26,
-        color: ORANGE_BG,
-        borderColor: ORANGE,
-        borderWidth: 0.75,
-      });
-      const roomHeader = sanitizeWinAnsi(
-        `${block.title.toUpperCase()}  —  Hab. ${block.room || '—'}  |  Fecha: ${block.date || '—'}  |  Por: ${block.completedBy || '—'}`
-      );
-      const clippedRoomHeader =
-        wrapTextLines(roomHeader, fontBold, 9.2, USABLE_W - 16)[0] || roomHeader;
-      page.drawText(clippedRoomHeader, {
-        x: MARGIN_X + 10,
-        y: y - 17,
-        size: 9.2,
+        y,
+        size: 11,
         font: fontBold,
-        color: ORANGE,
+        color: IHG_ORANGE,
       });
-      y -= 38;
 
-      // Notas generales de esa habitación
+      const metaText = sanitizeWinAnsi(
+        `N.º de habitación: ${block.room || '—'}   |   Fecha: ${block.date || '—'}   |   Completado por: ${block.completedBy || '—'}`
+      );
+      const metaWidth = fontRegular.widthOfTextAtSize(metaText, 8.5);
+      page.drawText(metaText, {
+        x: Math.max(MARGIN_X + 85, PAGE_W - MARGIN_X - metaWidth),
+        y: y + 1,
+        size: 8.5,
+        font: fontRegular,
+        color: IHG_TEXT,
+      });
+
+      y -= 6;
+      page.drawLine({
+        start: { x: MARGIN_X, y },
+        end: { x: PAGE_W - MARGIN_X, y },
+        thickness: 0.6,
+        color: IHG_LINE,
+      });
+      y -= 14;
+
+      // Notas generales de la habitación
       if (block.generalNotes) {
-        const noteLines = wrapTextLines(block.generalNotes, fontRegular, 9, USABLE_W - 20);
-        ensureSpace(22 + noteLines.length * 13 + 12);
+        const noteLines = wrapTextLines(block.generalNotes, fontRegular, 8.8, USABLE_W - 6);
+        ensureSpace(18 + noteLines.length * 12 + 8);
 
         page.drawText(
-          sanitizeWinAnsi(form.general_notes_label || 'Notas generales (incidente y resolución):'),
+          sanitizeWinAnsi(form.general_notes_label || 'Notas (incluir el incidente y la resolución)'),
           {
-            x: MARGIN_X + 4,
+            x: MARGIN_X,
             y,
-            size: 9.5,
+            size: 10,
             font: fontBold,
-            color: DARK,
+            color: IHG_ORANGE,
           }
         );
-        y -= 14;
+        y -= 13;
 
         for (const line of noteLines) {
-          ensureSpace(14);
+          ensureSpace(13);
           page.drawText(line, {
-            x: MARGIN_X + 10,
+            x: MARGIN_X + 4,
             y,
-            size: 9,
+            size: 8.8,
             font: fontRegular,
-            color: TEXT,
+            color: IHG_TEXT,
           });
-          y -= 13;
+          y -= 12;
         }
-        y -= 12;
+        y -= 8;
       }
 
-      // Ítems con comentarios largos y/o fotos
+      // Agrupar visualmente por sección para mantenerlo compacto y ordenado
+      let lastSection = '';
+
       for (const entry of block.items) {
-        const statusText = entry.checked ? 'Verificado' : 'Pendiente';
-        const titleLine = sanitizeWinAnsi(
-          `[${entry.sectionTitle.toUpperCase()}]  ${entry.itemLabel}  (${statusText})`
-        );
-        const titleWrapped = wrapTextLines(titleLine, fontBold, 9.5, USABLE_W - 14);
-        const commentLines = entry.comment
-          ? wrapTextLines(entry.comment, fontRegular, 9, USABLE_W - 22)
-          : [];
-
-        ensureSpace(titleWrapped.length * 14 + commentLines.length * 13 + 30);
-
-        // Banda gris suave para el título del elemento
-        const headerH = titleWrapped.length * 13 + 10;
-        page.drawRectangle({
-          x: MARGIN_X,
-          y: y - headerH + 6,
-          width: USABLE_W,
-          height: headerH,
-          color: rgb(241 / 255, 245 / 255, 249 / 255),
-          borderColor: BORDER,
-          borderWidth: 0.75,
-        });
-
-        let ty = y - 6;
-        for (const tLine of titleWrapped) {
-          page.drawText(tLine, {
-            x: MARGIN_X + 8,
-            y: ty,
-            size: 9.5,
-            font: fontBold,
-            color: DARK,
-          });
-          ty -= 13;
-        }
-        y -= headerH + 8;
-
-        // Comentario completo
-        if (commentLines.length > 0) {
-          page.drawText('Comentario:', {
-            x: MARGIN_X + 8,
+        if (entry.sectionTitle !== lastSection) {
+          ensureSpace(26);
+          lastSection = entry.sectionTitle;
+          page.drawText(sanitizeWinAnsi(entry.sectionTitle), {
+            x: MARGIN_X,
             y,
-            size: 8.5,
+            size: 10,
             font: fontBold,
-            color: MUTED,
+            color: IHG_ORANGE,
           });
           y -= 13;
+        }
 
+        const statusLabel = entry.checked ? 'Verificado' : 'Pendiente';
+        const itemTitle = sanitizeWinAnsi(`${entry.itemLabel}`);
+        const titleWrapped = wrapTextLines(itemTitle, fontBold, 9, USABLE_W - 65);
+        const commentLines = entry.comment
+          ? wrapTextLines(entry.comment, fontRegular, 8.5, USABLE_W - 10)
+          : [];
+
+        ensureSpace(titleWrapped.length * 12 + commentLines.length * 11.5 + 14);
+
+        // Nombre del elemento en negro + estado alineado a la derecha
+        const statusW = fontRegular.widthOfTextAtSize(statusLabel, 8);
+        page.drawText(statusLabel, {
+          x: PAGE_W - MARGIN_X - statusW,
+          y,
+          size: 8,
+          font: fontRegular,
+          color: IHG_MUTED,
+        });
+
+        for (const tLine of titleWrapped) {
+          page.drawText(tLine, {
+            x: MARGIN_X + 4,
+            y,
+            size: 9,
+            font: fontBold,
+            color: IHG_BLACK,
+          });
+          y -= 11.5;
+        }
+
+        if (commentLines.length > 0) {
           for (const line of commentLines) {
-            ensureSpace(14);
+            ensureSpace(12);
             page.drawText(line, {
-              x: MARGIN_X + 12,
+              x: MARGIN_X + 8,
               y,
-              size: 9,
+              size: 8.5,
               font: fontRegular,
-              color: TEXT,
+              color: IHG_TEXT,
             });
-            y -= 13;
+            y -= 11.5;
           }
-          y -= 8;
+          y -= 4;
         }
 
         // Fotos grandes asociadas a esta pregunta
@@ -629,23 +658,23 @@ async function exportIHGTemplatePDF(submission) {
               const origH = embeddedImg.height || loaded.height || 900;
 
               const maxImgW = USABLE_W;
-              const maxImgH = 310;
+              const maxImgH = 300;
               const ratio = Math.min(maxImgW / origW, maxImgH / origH);
               const drawW = origW * ratio;
               const drawH = origH * ratio;
 
-              ensureSpace(drawH + 28);
+              ensureSpace(drawH + 18);
 
               const drawX = MARGIN_X + (USABLE_W - drawW) / 2;
               const drawY = y - drawH;
 
               page.drawRectangle({
-                x: drawX - 2,
-                y: drawY - 2,
-                width: drawW + 4,
-                height: drawH + 4,
-                borderColor: BORDER,
-                borderWidth: 1,
+                x: drawX - 1.5,
+                y: drawY - 1.5,
+                width: drawW + 3,
+                height: drawH + 3,
+                borderColor: IHG_LINE,
+                borderWidth: 0.75,
               });
 
               page.drawImage(embeddedImg, {
@@ -655,17 +684,24 @@ async function exportIHGTemplatePDF(submission) {
                 height: drawH,
               });
 
-              y = drawY - 16;
+              y = drawY - 12;
             } catch (err) {
               console.error('Error incrustando foto en pdf-lib:', err);
             }
           }
         }
 
-        y -= 10;
+        // Separador sutil entre elementos
+        page.drawLine({
+          start: { x: MARGIN_X, y: y + 4 },
+          end: { x: PAGE_W - MARGIN_X, y: y + 4 },
+          thickness: 0.4,
+          color: IHG_LINE,
+        });
+        y -= 8;
       }
 
-      y -= 12;
+      y -= 8;
     }
   }
 
@@ -745,7 +781,7 @@ export async function exportToPDF(submission) {
         colSpan: 3,
         styles: {
           fillColor: [255, 237, 213],
-          textColor: [217, 83, 30],
+          textColor: [232, 73, 16],
           fontStyle: 'bold',
           fontSize: 9.5,
         },
@@ -806,7 +842,7 @@ export async function exportToPDF(submission) {
       head: [[form.general_notes_label || 'Notas generales']],
       body: [[submission.general_notes?.trim() || 'Sin novedades registradas.']],
       theme: 'grid',
-      headStyles: { fillColor: [255, 237, 213], textColor: [217, 83, 30], fontStyle: 'bold' },
+      headStyles: { fillColor: [255, 237, 213], textColor: [232, 73, 16], fontStyle: 'bold' },
       styles: { fontSize: 9, cellPadding: 8, textColor: [30, 41, 59] },
       margin: { left: 40, right: 40 },
     });
@@ -856,7 +892,7 @@ export async function exportToPDF(submission) {
 
       doc.setFillColor(255, 237, 213);
       doc.roundedRect(marginX, y, usableWidth, 26, 4, 4, 'F');
-      doc.setTextColor(217, 83, 30);
+      doc.setTextColor(232, 73, 16);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
       const headerText = `${group.sectionTitle.toUpperCase()}  —  ${group.itemLabel} (${group.photos.length})`;
@@ -971,7 +1007,7 @@ export function exportToWord(submission) {
         })
         .join('');
 
-      return `<tr><td colspan="3" style="background:#ffedd5;color:#d9531e;font-weight:bold;padding:8px;border:1px solid #cbd5e1;">${section.title.toUpperCase()}</td></tr>${itemsHtml}`;
+      return `<tr><td colspan="3" style="background:#ffedd5;color:#e84910;font-weight:bold;padding:8px;border:1px solid #cbd5e1;">${section.title.toUpperCase()}</td></tr>${itemsHtml}`;
     })
     .join('');
 
@@ -986,7 +1022,7 @@ export function exportToWord(submission) {
       <head><meta charset="utf-8"><title>${form.title}</title></head>
       <body style="font-family:Calibri,Arial,sans-serif;color:#0f172a;">
         <h1 style="margin-bottom:4px;color:#0f172a;">${form.title}</h1>
-        <p style="margin-top:0;color:#d9531e;font-weight:bold;">${form.subtitle || ''}</p>
+        <p style="margin-top:0;color:#e84910;font-weight:bold;">${form.subtitle || ''}</p>
         <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">${headerHtml}</table>
         <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
           <thead>
@@ -1001,7 +1037,7 @@ export function exportToWord(submission) {
         ${
           form.include_general_notes
             ? `<div style="border:1px solid #cbd5e1;padding:10px;margin-bottom:16px;">
-                <strong style="color:#d9531e;">${form.general_notes_label || 'Notas'}:</strong>
+                <strong style="color:#e84910;">${form.general_notes_label || 'Notas'}:</strong>
                 <p style="margin-top:6px;">${submission.general_notes || 'Sin novedades.'}</p>
               </div>`
             : ''
