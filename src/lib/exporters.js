@@ -4,11 +4,17 @@ import * as XLSX from 'xlsx';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { supabase } from './supabase';
 
-// Mapeo exacto de los campos internos de la Columna 1 del PDF oficial IHG
+// Mapeo exacto de los campos internos del PDF oficial IHG (Columna 1 y Columna 2)
 const IHG_COL1_TEXT_FIELDS = {
   room_number: 'Text Field 6',
   inspection_date: 'Text Field 5',
   completed_by: 'Text Field 4',
+};
+
+const IHG_COL2_TEXT_FIELDS = {
+  room_number: 'Text Field 1',
+  inspection_date: 'Text Field 2',
+  completed_by: 'Text Field 3',
 };
 
 const IHG_COL1_CHECKBOX_MAP = {
@@ -39,6 +45,34 @@ const IHG_COL1_CHECKBOX_MAP = {
   'ban-9': 'Check Box 53',
 };
 
+const IHG_COL2_CHECKBOX_MAP = {
+  'ent-1': 'Check Box 4',
+  'ent-2': 'Check Box 5',
+  'ent-3': 'Check Box 6',
+  'hab-1': 'Check Box 8',
+  'hab-2': 'Check Box 10',
+  'hab-3': 'Check Box 25',
+  'hab-4': 'Check Box 26',
+  'hab-5': 'Check Box 27',
+  'hab-6': 'Check Box 28',
+  'hab-7': 'Check Box 29',
+  'hab-8': 'Check Box 31',
+  'hab-9': 'Check Box 32',
+  'hab-10': 'Check Box 33',
+  'hab-11': 'Check Box 54',
+  'hab-12': 'Check Box 34',
+  'hab-13': 'Check Box 36',
+  'ban-1': 'Check Box 35',
+  'ban-2': 'Check Box 37',
+  'ban-3': 'Check Box 38',
+  'ban-4': 'Check Box 39',
+  'ban-5': 'Check Box 40',
+  'ban-6': 'Check Box 41',
+  'ban-7': 'Check Box 42',
+  'ban-8': 'Check Box 43',
+  'ban-9': 'Check Box 44',
+};
+
 function sanitizeFileName(name) {
   return (name || 'formulario')
     .normalize('NFD')
@@ -48,7 +82,6 @@ function sanitizeFileName(name) {
     .toLowerCase();
 }
 
-// Limpia caracteres no soportados por WinAnsi (ej. emojis) para evitar errores en pdf-lib
 function sanitizeWinAnsi(text) {
   return String(text ?? '')
     .replace(/\r\n/g, '\n')
@@ -233,7 +266,7 @@ async function loadPhotoForPdf(url) {
 }
 
 // =========================================================================
-// EXPORTADOR PDF OFICIAL IHG (100% IDÉNTICO AL ORIGINAL + ANEXO DE FOTOS)
+// EXPORTADOR PDF OFICIAL IHG (100% IDÉNTICO + COMENTARIOS INLINE + 2DA HAB.)
 // =========================================================================
 async function exportIHGTemplatePDF(submission) {
   const response = await fetch('/templates/ihg-checklist.pdf', { cache: 'no-store' });
@@ -244,13 +277,19 @@ async function exportIHGTemplatePDF(submission) {
   const templateBytes = await response.arrayBuffer();
   const pdfDoc = await PDFDocument.load(templateBytes);
   const pdfForm = pdfDoc.getForm();
+  const firstPage = pdfDoc.getPages()[0];
   const form = submission.form_snapshot;
-  const photosMap = submission.answers?.__photos || {};
 
-  // 1. Rellenar encabezados de la Columna 1 (Columna 2 queda intacta en blanco)
-  const roomVal = submission.room_number || submission.header_values?.room_number || '';
-  const dateVal = submission.inspection_date || submission.header_values?.inspection_date || '';
-  const completedByVal = submission.completed_by || submission.header_values?.completed_by || '';
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fontItalic = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
+
+  const ORANGE = rgb(217 / 255, 83 / 255, 30 / 255);
+  const ORANGE_BG = rgb(1, 237 / 255, 213 / 255);
+  const DARK = rgb(15 / 255, 23 / 255, 42 / 255);
+  const TEXT = rgb(30 / 255, 41 / 255, 59 / 255);
+  const MUTED = rgb(100 / 255, 116 / 255, 139 / 255);
+  const BORDER = rgb(226 / 255, 232 / 255, 240 / 255);
 
   const setSafeText = (fieldName, value) => {
     try {
@@ -261,82 +300,184 @@ async function exportIHGTemplatePDF(submission) {
     }
   };
 
-  setSafeText(IHG_COL1_TEXT_FIELDS.room_number, roomVal);
-  setSafeText(IHG_COL1_TEXT_FIELDS.inspection_date, dateVal);
-  setSafeText(IHG_COL1_TEXT_FIELDS.completed_by, completedByVal);
+  // Preparamos las inspecciones (Habitación 1 y, si está activa, Habitación 2)
+  const room2Data = submission.answers?.__room2;
+  const hasRoom2 = Boolean(room2Data?.enabled);
 
-  // 2. Marcar casillas de la Columna 1 y recopilar comentarios y fotos
-  const itemComments = [];
-  const questionsWithPhotos = [];
+  const inspections = [
+    {
+      index: 1,
+      title: 'Habitación 1',
+      room: submission.room_number || submission.header_values?.room_number || '',
+      date: submission.inspection_date || submission.header_values?.inspection_date || '',
+      completedBy: submission.completed_by || submission.header_values?.completed_by || '',
+      answers: submission.answers || {},
+      photosMap: submission.answers?.__photos || {},
+      generalNotes: submission.general_notes || '',
+      textFieldMap: IHG_COL1_TEXT_FIELDS,
+      checkboxMap: IHG_COL1_CHECKBOX_MAP,
+      maxInlineWidth: 138, // Espacio entre fin del checkbox Col 1 (~254) y línea divisora (~396)
+    },
+  ];
 
-  (form.sections || []).forEach((section) => {
-    (section.items || []).forEach((item) => {
-      const ans = submission.answers?.[item.id];
-      const checkboxName = IHG_COL1_CHECKBOX_MAP[item.id];
-
-      if (checkboxName) {
-        try {
-          const cb = pdfForm.getCheckBox(checkboxName);
-          if (ans?.checked) {
-            cb.check();
-          } else {
-            cb.uncheck();
-          }
-        } catch (err) {
-          console.warn(`No se pudo marcar ${checkboxName}:`, err);
-        }
-      }
-
-      if (ans?.comment && ans.comment.trim()) {
-        itemComments.push({
-          sectionTitle: section.title,
-          itemLabel: item.label,
-          comment: ans.comment.trim(),
-        });
-      }
-
-      const itemPhotos = photosMap[item.id] || [];
-      if (itemPhotos.length > 0) {
-        questionsWithPhotos.push({
-          sectionTitle: section.title,
-          itemLabel: item.label,
-          photos: itemPhotos,
-        });
-      }
+  if (hasRoom2) {
+    inspections.push({
+      index: 2,
+      title: 'Habitación 2',
+      room: room2Data.header_values?.room_number || '',
+      date: room2Data.header_values?.inspection_date || '',
+      completedBy: room2Data.header_values?.completed_by || '',
+      answers: room2Data.answers || {},
+      photosMap: room2Data.answers?.__photos || {},
+      generalNotes: room2Data.general_notes || '',
+      textFieldMap: IHG_COL2_TEXT_FIELDS,
+      checkboxMap: IHG_COL2_CHECKBOX_MAP,
+      maxInlineWidth: 132, // Espacio entre fin del checkbox Col 2 (~416) y borde derecho (~550)
     });
-  });
+  }
 
-  // Aplanar el formulario para que las marcas se vean iguales en cualquier visor PDF
+  // Recopilamos las notas que deben dibujarse en página 1 (después de flatten) y los anexos
+  const inlineNotesToDraw = [];
+  const annexBlocks = [];
+
+  for (const insp of inspections) {
+    setSafeText(insp.textFieldMap.room_number, insp.room);
+    setSafeText(insp.textFieldMap.inspection_date, insp.date);
+    setSafeText(insp.textFieldMap.completed_by, insp.completedBy);
+
+    const annexItems = [];
+
+    (form.sections || []).forEach((section) => {
+      (section.items || []).forEach((item) => {
+        const ans = insp.answers?.[item.id];
+        const checkboxName = insp.checkboxMap[item.id];
+        const itemPhotos = insp.photosMap[item.id] || [];
+        const rawComment = (ans?.comment || '').trim();
+        const cleanComment = sanitizeWinAnsi(rawComment).replace(/\n+/g, ' ');
+
+        let cbRect = null;
+        if (checkboxName) {
+          try {
+            const cb = pdfForm.getCheckBox(checkboxName);
+            const widgets = cb.acroField.getWidgets();
+            if (widgets.length > 0) {
+              cbRect = widgets[0].getRectangle();
+            }
+            if (ans?.checked) {
+              cb.check();
+            } else {
+              cb.uncheck();
+            }
+          } catch (err) {
+            console.warn(`No se pudo procesar ${checkboxName}:`, err);
+          }
+        }
+
+        // Decidir si el comentario cabe al lado de la casilla sin tocar la línea divisora
+        const inlineFontSize = 6.8;
+        const hasPhotos = itemPhotos.length > 0;
+        const hasComment = cleanComment.length > 0;
+        const commentWidth = hasComment
+          ? fontRegular.widthOfTextAtSize(cleanComment, inlineFontSize)
+          : 0;
+        const commentOverflows = hasComment && commentWidth > insp.maxInlineWidth;
+
+        if (cbRect && (hasComment || hasPhotos)) {
+          let labelToDraw = '';
+          let isReference = false;
+
+          if (commentOverflows && hasPhotos) {
+            labelToDraw = `Ver comentario y ${itemPhotos.length} foto(s) anexas`;
+            isReference = true;
+          } else if (commentOverflows) {
+            labelToDraw = 'Ver comentario anexo';
+            isReference = true;
+          } else if (hasComment && hasPhotos) {
+            const combined = `${cleanComment} (+${itemPhotos.length} foto${itemPhotos.length > 1 ? 's' : ''})`;
+            if (fontRegular.widthOfTextAtSize(combined, inlineFontSize) <= insp.maxInlineWidth) {
+              labelToDraw = combined;
+              isReference = false;
+            } else {
+              labelToDraw = `Ver comentario y ${itemPhotos.length} foto(s) anexas`;
+              isReference = true;
+            }
+          } else if (hasPhotos) {
+            labelToDraw = `Ver ${itemPhotos.length} foto(s) anexas`;
+            isReference = true;
+          } else if (hasComment) {
+            labelToDraw = cleanComment;
+            isReference = false;
+          }
+
+          if (labelToDraw) {
+            inlineNotesToDraw.push({
+              x: cbRect.x + cbRect.width + 5,
+              y: cbRect.y + 2,
+              text: labelToDraw,
+              isReference,
+              fontSize: inlineFontSize,
+            });
+          }
+        }
+
+        // Si desborda o tiene fotos, enviarlo estructurado al Anexo
+        if (commentOverflows || hasPhotos) {
+          annexItems.push({
+            sectionTitle: section.title,
+            itemLabel: item.label,
+            checked: Boolean(ans?.checked),
+            comment: rawComment,
+            photos: itemPhotos,
+          });
+        }
+      });
+    });
+
+    const hasGeneralNotes = Boolean(insp.generalNotes && insp.generalNotes.trim());
+    if (hasGeneralNotes || annexItems.length > 0) {
+      annexBlocks.push({
+        title: insp.title,
+        room: insp.room,
+        date: insp.date,
+        completedBy: insp.completedBy,
+        generalNotes: insp.generalNotes.trim(),
+        items: annexItems,
+      });
+    }
+  }
+
+  // Aplanar el formulario oficial para fijar las casillas y textos
   pdfForm.flatten();
 
-  // 3. Si hay comentarios, notas generales o fotos, crear páginas anexas
-  const hasGeneralNotes = Boolean(submission.general_notes && submission.general_notes.trim());
-  if (itemComments.length > 0 || hasGeneralNotes || questionsWithPhotos.length > 0) {
-    const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
-    const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  // Dibujar los comentarios cortos o avisos de anexo al lado de cada casilla en la página 1
+  for (const note of inlineNotesToDraw) {
+    firstPage.drawText(note.text, {
+      x: note.x,
+      y: note.y,
+      size: note.fontSize,
+      font: note.isReference ? fontItalic : fontRegular,
+      color: note.isReference ? ORANGE : TEXT,
+    });
+  }
 
+  // ================= PÁGINAS ANEXAS DETALLADAS Y ESTRUCTURADAS =================
+  if (annexBlocks.length > 0) {
     const PAGE_W = 595.28;
     const PAGE_H = 841.89;
     const MARGIN_X = 40;
     const USABLE_W = PAGE_W - MARGIN_X * 2;
-    const ORANGE = rgb(217 / 255, 83 / 255, 30 / 255);
-    const ORANGE_BG = rgb(1, 237 / 255, 213 / 255);
-    const DARK = rgb(15 / 255, 23 / 255, 42 / 255);
-    const TEXT = rgb(30 / 255, 41 / 255, 59 / 255);
-    const MUTED = rgb(100 / 255, 116 / 255, 139 / 255);
-    const BORDER = rgb(226 / 255, 232 / 255, 240 / 255);
 
     let page = pdfDoc.addPage([PAGE_W, PAGE_H]);
-    let y = PAGE_H - 48;
+    let y = PAGE_H - 46;
 
     const ensureSpace = (neededHeight) => {
       if (y - neededHeight < 42) {
         page = pdfDoc.addPage([PAGE_W, PAGE_H]);
-        y = PAGE_H - 48;
+        y = PAGE_H - 46;
       }
     };
 
-    // Cabecera del anexo
+    // Cabecera principal del anexo
     page.drawRectangle({
       x: MARGIN_X,
       y: y - 34,
@@ -344,103 +485,63 @@ async function exportIHGTemplatePDF(submission) {
       height: 36,
       color: DARK,
     });
-    page.drawText('ANEXO DE OBSERVACIONES Y EVIDENCIA FOTOGRÁFICA', {
+    page.drawText('ANEXO DETALLADO DE OBSERVACIONES Y EVIDENCIA FOTOGRÁFICA', {
       x: MARGIN_X + 14,
       y: y - 20,
-      size: 11.5,
+      size: 11,
       font: fontBold,
       color: rgb(1, 1, 1),
     });
-    y -= 48;
+    y -= 50;
 
-    const metaLine = sanitizeWinAnsi(
-      `Habitación: ${roomVal || '—'}   |   Fecha: ${dateVal || '—'}   |   Completado por: ${completedByVal || '—'}`
-    );
-    page.drawText(metaLine, {
-      x: MARGIN_X,
-      y,
-      size: 9,
-      font: fontRegular,
-      color: MUTED,
-    });
-    y -= 24;
+    for (const block of annexBlocks) {
+      ensureSpace(64);
 
-    // Notas generales
-    if (hasGeneralNotes) {
-      const noteLines = wrapTextLines(submission.general_notes.trim(), fontRegular, 9.5, USABLE_W - 20);
-      const boxH = 26 + noteLines.length * 13 + 10;
-      ensureSpace(boxH + 12);
-
+      // Encabezado de Habitación (Habitación 1 / Habitación 2)
       page.drawRectangle({
         x: MARGIN_X,
-        y: y - 22,
+        y: y - 26,
         width: USABLE_W,
-        height: 22,
+        height: 26,
         color: ORANGE_BG,
+        borderColor: ORANGE,
+        borderWidth: 0.75,
       });
-      page.drawText(
-        sanitizeWinAnsi(form.general_notes_label || 'Notas (incluir el incidente y la resolución)'),
-        {
-          x: MARGIN_X + 10,
-          y: y - 15,
-          size: 9.5,
-          font: fontBold,
-          color: ORANGE,
-        }
+      const roomHeader = sanitizeWinAnsi(
+        `${block.title.toUpperCase()}  —  Hab. ${block.room || '—'}  |  Fecha: ${block.date || '—'}  |  Por: ${block.completedBy || '—'}`
       );
-      y -= 34;
-
-      for (const line of noteLines) {
-        ensureSpace(15);
-        page.drawText(line, {
-          x: MARGIN_X + 10,
-          y,
-          size: 9.5,
-          font: fontRegular,
-          color: TEXT,
-        });
-        y -= 13;
-      }
-      y -= 16;
-    }
-
-    // Comentarios por pregunta
-    if (itemComments.length > 0) {
-      ensureSpace(34);
-      page.drawRectangle({
-        x: MARGIN_X,
-        y: y - 22,
-        width: USABLE_W,
-        height: 22,
-        color: ORANGE_BG,
-      });
-      page.drawText('COMENTARIOS POR ELEMENTO', {
+      const clippedRoomHeader =
+        wrapTextLines(roomHeader, fontBold, 9.2, USABLE_W - 16)[0] || roomHeader;
+      page.drawText(clippedRoomHeader, {
         x: MARGIN_X + 10,
-        y: y - 15,
-        size: 9.5,
+        y: y - 17,
+        size: 9.2,
         font: fontBold,
         color: ORANGE,
       });
-      y -= 34;
+      y -= 38;
 
-      for (const entry of itemComments) {
-        const titleLine = sanitizeWinAnsi(`${entry.sectionTitle} — ${entry.itemLabel}:`);
-        const commentLines = wrapTextLines(entry.comment, fontRegular, 9, USABLE_W - 20);
-        ensureSpace(16 + commentLines.length * 13 + 10);
+      // Notas generales de esa habitación
+      if (block.generalNotes) {
+        const noteLines = wrapTextLines(block.generalNotes, fontRegular, 9, USABLE_W - 20);
+        ensureSpace(22 + noteLines.length * 13 + 12);
 
-        page.drawText(titleLine, {
-          x: MARGIN_X + 6,
-          y,
-          size: 9.5,
-          font: fontBold,
-          color: DARK,
-        });
+        page.drawText(
+          sanitizeWinAnsi(form.general_notes_label || 'Notas generales (incidente y resolución):'),
+          {
+            x: MARGIN_X + 4,
+            y,
+            size: 9.5,
+            font: fontBold,
+            color: DARK,
+          }
+        );
         y -= 14;
 
-        for (const line of commentLines) {
+        for (const line of noteLines) {
           ensureSpace(14);
           page.drawText(line, {
-            x: MARGIN_X + 12,
+            x: MARGIN_X + 10,
             y,
             size: 9,
             font: fontRegular,
@@ -448,81 +549,123 @@ async function exportIHGTemplatePDF(submission) {
           });
           y -= 13;
         }
-        y -= 10;
+        y -= 12;
       }
-      y -= 8;
-    }
 
-    // Evidencia fotográfica en tamaño grande
-    if (questionsWithPhotos.length > 0) {
-      for (const group of questionsWithPhotos) {
-        ensureSpace(260);
+      // Ítems con comentarios largos y/o fotos
+      for (const entry of block.items) {
+        const statusText = entry.checked ? 'Verificado' : 'Pendiente';
+        const titleLine = sanitizeWinAnsi(
+          `[${entry.sectionTitle.toUpperCase()}]  ${entry.itemLabel}  (${statusText})`
+        );
+        const titleWrapped = wrapTextLines(titleLine, fontBold, 9.5, USABLE_W - 14);
+        const commentLines = entry.comment
+          ? wrapTextLines(entry.comment, fontRegular, 9, USABLE_W - 22)
+          : [];
 
+        ensureSpace(titleWrapped.length * 14 + commentLines.length * 13 + 30);
+
+        // Banda gris suave para el título del elemento
+        const headerH = titleWrapped.length * 13 + 10;
         page.drawRectangle({
           x: MARGIN_X,
-          y: y - 24,
+          y: y - headerH + 6,
           width: USABLE_W,
-          height: 24,
-          color: ORANGE_BG,
+          height: headerH,
+          color: rgb(241 / 255, 245 / 255, 249 / 255),
+          borderColor: BORDER,
+          borderWidth: 0.75,
         });
-        const headerText = sanitizeWinAnsi(
-          `${group.sectionTitle.toUpperCase()} — ${group.itemLabel} (${group.photos.length})`
-        );
-        const clippedHeader = wrapTextLines(headerText, fontBold, 9.5, USABLE_W - 16)[0] || headerText;
-        page.drawText(clippedHeader, {
-          x: MARGIN_X + 10,
-          y: y - 16,
-          size: 9.5,
-          font: fontBold,
-          color: ORANGE,
-        });
-        y -= 36;
 
-        for (const photo of group.photos) {
-          const loaded = await loadPhotoForPdf(photo.url);
-          if (!loaded?.dataUrl) continue;
+        let ty = y - 6;
+        for (const tLine of titleWrapped) {
+          page.drawText(tLine, {
+            x: MARGIN_X + 8,
+            y: ty,
+            size: 9.5,
+            font: fontBold,
+            color: DARK,
+          });
+          ty -= 13;
+        }
+        y -= headerH + 8;
 
-          try {
-            const jpgBytes = dataUrlToUint8Array(loaded.dataUrl);
-            const embeddedImg = await pdfDoc.embedJpg(jpgBytes);
-            const origW = embeddedImg.width || loaded.width || 1200;
-            const origH = embeddedImg.height || loaded.height || 900;
+        // Comentario completo
+        if (commentLines.length > 0) {
+          page.drawText('Comentario:', {
+            x: MARGIN_X + 8,
+            y,
+            size: 8.5,
+            font: fontBold,
+            color: MUTED,
+          });
+          y -= 13;
 
-            const maxImgW = USABLE_W;
-            const maxImgH = 320;
-            const ratio = Math.min(maxImgW / origW, maxImgH / origH);
-            const drawW = origW * ratio;
-            const drawH = origH * ratio;
-
-            ensureSpace(drawH + 22);
-
-            const drawX = MARGIN_X + (USABLE_W - drawW) / 2;
-            const drawY = y - drawH;
-
-            page.drawRectangle({
-              x: drawX - 2,
-              y: drawY - 2,
-              width: drawW + 4,
-              height: drawH + 4,
-              borderColor: BORDER,
-              borderWidth: 1,
+          for (const line of commentLines) {
+            ensureSpace(14);
+            page.drawText(line, {
+              x: MARGIN_X + 12,
+              y,
+              size: 9,
+              font: fontRegular,
+              color: TEXT,
             });
+            y -= 13;
+          }
+          y -= 8;
+        }
 
-            page.drawImage(embeddedImg, {
-              x: drawX,
-              y: drawY,
-              width: drawW,
-              height: drawH,
-            });
+        // Fotos grandes asociadas a esta pregunta
+        if (entry.photos.length > 0) {
+          for (let pIdx = 0; pIdx < entry.photos.length; pIdx++) {
+            const photo = entry.photos[pIdx];
+            const loaded = await loadPhotoForPdf(photo.url);
+            if (!loaded?.dataUrl) continue;
 
-            y = drawY - 18;
-          } catch (err) {
-            console.error('Error incrustando foto en pdf-lib:', err);
+            try {
+              const jpgBytes = dataUrlToUint8Array(loaded.dataUrl);
+              const embeddedImg = await pdfDoc.embedJpg(jpgBytes);
+              const origW = embeddedImg.width || loaded.width || 1200;
+              const origH = embeddedImg.height || loaded.height || 900;
+
+              const maxImgW = USABLE_W;
+              const maxImgH = 310;
+              const ratio = Math.min(maxImgW / origW, maxImgH / origH);
+              const drawW = origW * ratio;
+              const drawH = origH * ratio;
+
+              ensureSpace(drawH + 28);
+
+              const drawX = MARGIN_X + (USABLE_W - drawW) / 2;
+              const drawY = y - drawH;
+
+              page.drawRectangle({
+                x: drawX - 2,
+                y: drawY - 2,
+                width: drawW + 4,
+                height: drawH + 4,
+                borderColor: BORDER,
+                borderWidth: 1,
+              });
+
+              page.drawImage(embeddedImg, {
+                x: drawX,
+                y: drawY,
+                width: drawW,
+                height: drawH,
+              });
+
+              y = drawY - 16;
+            } catch (err) {
+              console.error('Error incrustando foto en pdf-lib:', err);
+            }
           }
         }
 
         y -= 10;
       }
+
+      y -= 12;
     }
   }
 
@@ -532,7 +675,7 @@ async function exportIHGTemplatePDF(submission) {
 }
 
 // =========================================================================
-// EXPORTADOR PDF PRINCIPAL (USA PLANTILLA IHG O GENERADOR DINÁMICO)
+// EXPORTADOR PDF PRINCIPAL
 // =========================================================================
 export async function exportToPDF(submission) {
   if (submission.form_id === 'ihg-room-checklist-5s') {

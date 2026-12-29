@@ -18,6 +18,8 @@ import {
   Camera,
   ImagePlus,
   Loader2,
+  Plus,
+  DoorOpen,
 } from 'lucide-react';
 import RoomSelector from './RoomSelector';
 import DatePickerField from './DatePickerField';
@@ -50,6 +52,7 @@ function buildInitialHeaderValues(form) {
 
 export default function FormFiller({
   form,
+  editingSubmission = null,
   onBack,
   onSaveSubmission,
   onOpenDownload,
@@ -57,14 +60,43 @@ export default function FormFiller({
   onCompleteNav,
   onCancelNav,
 }) {
+  const isEditingExisting = Boolean(editingSubmission);
+  const isIHGForm = form.id === 'ihg-room-checklist-5s';
   const draftKey = getDraftKey(form.id);
 
-  const [headerValues, setHeaderValues] = useState(() => buildInitialHeaderValues(form));
-  const [answers, setAnswers] = useState({});
-  const [generalNotes, setGeneralNotes] = useState('');
+  // Estado de Habitación 1
+  const [headerValues, setHeaderValues] = useState(() =>
+    editingSubmission?.header_values
+      ? { ...buildInitialHeaderValues(form), ...editingSubmission.header_values }
+      : buildInitialHeaderValues(form)
+  );
+  const [answers, setAnswers] = useState(() => {
+    if (!editingSubmission?.answers) return {};
+    const { __room2, ...rest } = editingSubmission.answers;
+    return rest;
+  });
+  const [generalNotes, setGeneralNotes] = useState(() => editingSubmission?.general_notes || '');
+
+  // Estado de Habitación 2 (opcional en el mismo formulario IHG)
+  const [room2Enabled, setRoom2Enabled] = useState(() =>
+    Boolean(editingSubmission?.answers?.__room2?.enabled)
+  );
+  const [activeRoomTab, setActiveRoomTab] = useState(1); // 1 | 2
+  const [room2HeaderValues, setRoom2HeaderValues] = useState(() =>
+    editingSubmission?.answers?.__room2?.header_values
+      ? { ...buildInitialHeaderValues(form), ...editingSubmission.answers.__room2.header_values }
+      : buildInitialHeaderValues(form)
+  );
+  const [room2Answers, setRoom2Answers] = useState(
+    () => editingSubmission?.answers?.__room2?.answers || {}
+  );
+  const [room2GeneralNotes, setRoom2GeneralNotes] = useState(
+    () => editingSubmission?.answers?.__room2?.general_notes || ''
+  );
+
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
-  const [lastSavedSubmission, setLastSavedSubmission] = useState(null);
+  const [lastSavedSubmission, setLastSavedSubmission] = useState(() => editingSubmission || null);
   const [errorMsg, setErrorMsg] = useState('');
 
   // Estados de fotos
@@ -91,15 +123,35 @@ export default function FormFiller({
     onBackRef.current = onBack;
   }, [onBack]);
 
-  const persistDraftNow = (nextHeader, nextAnswers, nextNotes) => {
+  // Valores activos según la pestaña (Habitación 1 o Habitación 2)
+  const currentHeaderValues = activeRoomTab === 1 ? headerValues : room2HeaderValues;
+  const currentAnswers = activeRoomTab === 1 ? answers : room2Answers;
+  const currentGeneralNotes = activeRoomTab === 1 ? generalNotes : room2GeneralNotes;
+
+  const persistDraftNow = (
+    nextH1,
+    nextA1,
+    nextN1,
+    nextR2Enabled = room2Enabled,
+    nextH2 = room2HeaderValues,
+    nextA2 = room2Answers,
+    nextN2 = room2GeneralNotes
+  ) => {
+    if (isEditingExisting) return;
     try {
       const nowIso = new Date().toISOString();
       localStorage.setItem(
         draftKey,
         JSON.stringify({
-          headerValues: nextHeader,
-          answers: nextAnswers,
-          generalNotes: nextNotes,
+          headerValues: nextH1,
+          answers: nextA1,
+          generalNotes: nextN1,
+          room2: {
+            enabled: nextR2Enabled,
+            header_values: nextH2,
+            answers: nextA2,
+            general_notes: nextN2,
+          },
           updatedAt: nowIso,
         })
       );
@@ -110,6 +162,7 @@ export default function FormFiller({
   };
 
   useEffect(() => {
+    if (isEditingExisting) return;
     try {
       const raw = localStorage.getItem(draftKey);
       if (raw) {
@@ -121,7 +174,7 @@ export default function FormFiller({
     } catch {
       // Ignorar si el borrador está corrupto
     }
-  }, [draftKey]);
+  }, [draftKey, isEditingExisting]);
 
   useEffect(() => {
     if (!pendingNav) return;
@@ -172,7 +225,7 @@ export default function FormFiller({
     (form.sections || []).forEach((sec) => {
       (sec.items || []).forEach((item) => {
         total += 1;
-        const ans = answers[item.id];
+        const ans = currentAnswers[item.id];
         if (item.type === 'checkbox_comment') {
           if (ans?.checked) done += 1;
         } else if (ans !== undefined && ans !== null && String(ans).trim() !== '') {
@@ -185,7 +238,7 @@ export default function FormFiller({
       completedItems: done,
       progressPercent: total > 0 ? Math.round((done / total) * 100) : 0,
     };
-  }, [form, answers]);
+  }, [form, currentAnswers]);
 
   const markDirty = () => {
     hasUnsavedRef.current = true;
@@ -194,30 +247,55 @@ export default function FormFiller({
 
   const updateHeaderValue = (fieldId, val) => {
     markDirty();
-    const nextHeader = { ...headerValues, [fieldId]: val };
-    setHeaderValues(nextHeader);
-    persistDraftNow(nextHeader, answers, generalNotes);
+    if (activeRoomTab === 1) {
+      const nextH1 = { ...headerValues, [fieldId]: val };
+      setHeaderValues(nextH1);
+      persistDraftNow(nextH1, answers, generalNotes);
+    } else {
+      const nextH2 = { ...room2HeaderValues, [fieldId]: val };
+      setRoom2HeaderValues(nextH2);
+      persistDraftNow(headerValues, answers, generalNotes, room2Enabled, nextH2, room2Answers, room2GeneralNotes);
+    }
   };
 
   const updateCheckboxComment = (itemId, patch) => {
     markDirty();
-    const nextAnswers = {
-      ...answers,
-      [itemId]: {
-        checked: answers[itemId]?.checked || false,
-        comment: answers[itemId]?.comment || '',
-        ...patch,
-      },
-    };
-    setAnswers(nextAnswers);
-    persistDraftNow(headerValues, nextAnswers, generalNotes);
+    if (activeRoomTab === 1) {
+      const nextA1 = {
+        ...answers,
+        [itemId]: {
+          checked: answers[itemId]?.checked || false,
+          comment: answers[itemId]?.comment || '',
+          ...patch,
+        },
+      };
+      setAnswers(nextA1);
+      persistDraftNow(headerValues, nextA1, generalNotes);
+    } else {
+      const nextA2 = {
+        ...room2Answers,
+        [itemId]: {
+          checked: room2Answers[itemId]?.checked || false,
+          comment: room2Answers[itemId]?.comment || '',
+          ...patch,
+        },
+      };
+      setRoom2Answers(nextA2);
+      persistDraftNow(headerValues, answers, generalNotes, room2Enabled, room2HeaderValues, nextA2, room2GeneralNotes);
+    }
   };
 
   const updateSimpleAnswer = (itemId, val) => {
     markDirty();
-    const nextAnswers = { ...answers, [itemId]: val };
-    setAnswers(nextAnswers);
-    persistDraftNow(headerValues, nextAnswers, generalNotes);
+    if (activeRoomTab === 1) {
+      const nextA1 = { ...answers, [itemId]: val };
+      setAnswers(nextA1);
+      persistDraftNow(headerValues, nextA1, generalNotes);
+    } else {
+      const nextA2 = { ...room2Answers, [itemId]: val };
+      setRoom2Answers(nextA2);
+      persistDraftNow(headerValues, answers, generalNotes, room2Enabled, room2HeaderValues, nextA2, room2GeneralNotes);
+    }
   };
 
   const toggleAllInSection = (section) => {
@@ -225,71 +303,144 @@ export default function FormFiller({
     if (checkableItems.length === 0) return;
 
     markDirty();
-    const allChecked = checkableItems.every((i) => answers[i.id]?.checked);
-    const nextAnswers = { ...answers };
+    const targetAnswers = activeRoomTab === 1 ? answers : room2Answers;
+    const allChecked = checkableItems.every((i) => targetAnswers[i.id]?.checked);
+    const nextAnswers = { ...targetAnswers };
     checkableItems.forEach((item) => {
       nextAnswers[item.id] = {
         checked: !allChecked,
-        comment: answers[item.id]?.comment || '',
+        comment: targetAnswers[item.id]?.comment || '',
       };
     });
-    setAnswers(nextAnswers);
-    persistDraftNow(headerValues, nextAnswers, generalNotes);
+
+    if (activeRoomTab === 1) {
+      setAnswers(nextAnswers);
+      persistDraftNow(headerValues, nextAnswers, generalNotes);
+    } else {
+      setRoom2Answers(nextAnswers);
+      persistDraftNow(headerValues, answers, generalNotes, room2Enabled, room2HeaderValues, nextAnswers, room2GeneralNotes);
+    }
   };
 
   const updateGeneralNotes = (val) => {
     markDirty();
-    setGeneralNotes(val);
-    persistDraftNow(headerValues, answers, val);
+    if (activeRoomTab === 1) {
+      setGeneralNotes(val);
+      persistDraftNow(headerValues, answers, val);
+    } else {
+      setRoom2GeneralNotes(val);
+      persistDraftNow(headerValues, answers, generalNotes, room2Enabled, room2HeaderValues, room2Answers, val);
+    }
   };
 
-  // Manejo de fotos ilimitadas por pregunta
+  // Manejo de fotos ilimitadas con bloqueo de posición de scroll en móviles/tablets
   const handleAddPhotos = async (itemId, fileList) => {
     const files = Array.from(fileList || []).filter((f) => f.type.startsWith('image/'));
     if (files.length === 0) return;
 
+    const savedScrollY = window.scrollY;
+    const restoreScroll = () => {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: savedScrollY, behavior: 'instant' });
+      });
+    };
+
+    const currentTab = activeRoomTab;
     setUploadingItemId(itemId);
+    restoreScroll();
+
     try {
       const uploaded = [];
       for (const file of files) {
-        const photoObj = await uploadQuestionPhoto(file, form.id, itemId);
+        const photoObj = await uploadQuestionPhoto(
+          file,
+          form.id,
+          currentTab === 1 ? itemId : `r2_${itemId}`
+        );
         uploaded.push(photoObj);
       }
 
       markDirty();
-      setAnswers((prev) => {
-        const currentPhotosMap = prev.__photos || {};
-        const existingList = currentPhotosMap[itemId] || [];
-        const nextAnswers = {
-          ...prev,
-          __photos: {
-            ...currentPhotosMap,
-            [itemId]: [...existingList, ...uploaded],
-          },
-        };
-        persistDraftNow(headerValues, nextAnswers, generalNotes);
-        return nextAnswers;
-      });
+      if (currentTab === 1) {
+        setAnswers((prev) => {
+          const currentPhotosMap = prev.__photos || {};
+          const existingList = currentPhotosMap[itemId] || [];
+          const nextAnswers = {
+            ...prev,
+            __photos: {
+              ...currentPhotosMap,
+              [itemId]: [...existingList, ...uploaded],
+            },
+          };
+          persistDraftNow(headerValues, nextAnswers, generalNotes);
+          return nextAnswers;
+        });
+      } else {
+        setRoom2Answers((prev) => {
+          const currentPhotosMap = prev.__photos || {};
+          const existingList = currentPhotosMap[itemId] || [];
+          const nextAnswers = {
+            ...prev,
+            __photos: {
+              ...currentPhotosMap,
+              [itemId]: [...existingList, ...uploaded],
+            },
+          };
+          persistDraftNow(headerValues, answers, generalNotes, room2Enabled, room2HeaderValues, nextAnswers, room2GeneralNotes);
+          return nextAnswers;
+        });
+      }
     } finally {
       setUploadingItemId(null);
+      restoreScroll();
+      setTimeout(restoreScroll, 80);
     }
   };
 
   const handleRemovePhoto = (itemId, photoId) => {
     markDirty();
-    setAnswers((prev) => {
-      const currentPhotosMap = prev.__photos || {};
-      const updatedList = (currentPhotosMap[itemId] || []).filter((p) => p.id !== photoId);
-      const nextAnswers = {
-        ...prev,
-        __photos: {
-          ...currentPhotosMap,
-          [itemId]: updatedList,
-        },
-      };
-      persistDraftNow(headerValues, nextAnswers, generalNotes);
-      return nextAnswers;
-    });
+    if (activeRoomTab === 1) {
+      setAnswers((prev) => {
+        const currentPhotosMap = prev.__photos || {};
+        const updatedList = (currentPhotosMap[itemId] || []).filter((p) => p.id !== photoId);
+        const nextAnswers = {
+          ...prev,
+          __photos: {
+            ...currentPhotosMap,
+            [itemId]: updatedList,
+          },
+        };
+        persistDraftNow(headerValues, nextAnswers, generalNotes);
+        return nextAnswers;
+      });
+    } else {
+      setRoom2Answers((prev) => {
+        const currentPhotosMap = prev.__photos || {};
+        const updatedList = (currentPhotosMap[itemId] || []).filter((p) => p.id !== photoId);
+        const nextAnswers = {
+          ...prev,
+          __photos: {
+            ...currentPhotosMap,
+            [itemId]: updatedList,
+          },
+        };
+        persistDraftNow(headerValues, answers, generalNotes, room2Enabled, room2HeaderValues, nextAnswers, room2GeneralNotes);
+        return nextAnswers;
+      });
+    }
+  };
+
+  const handleToggleRoom2 = () => {
+    markDirty();
+    if (!room2Enabled) {
+      setRoom2Enabled(true);
+      setActiveRoomTab(2);
+      persistDraftNow(headerValues, answers, generalNotes, true, room2HeaderValues, room2Answers, room2GeneralNotes);
+    } else {
+      setRoom2Enabled(false);
+      setActiveRoomTab(1);
+      persistDraftNow(headerValues, answers, generalNotes, false, room2HeaderValues, room2Answers, room2GeneralNotes);
+    }
   };
 
   const buildCurrentSubmission = () => {
@@ -299,18 +450,35 @@ export default function FormFiller({
       (f) => f.id === 'completed_by' || f.label.toLowerCase().includes('completado')
     );
 
+    const combinedAnswers = { ...answers };
+    if (isIHGForm && room2Enabled) {
+      combinedAnswers.__room2 = {
+        enabled: true,
+        header_values: room2HeaderValues,
+        answers: room2Answers,
+        general_notes: room2GeneralNotes,
+      };
+    } else {
+      delete combinedAnswers.__room2;
+    }
+
+    const r1Number = roomField ? headerValues[roomField.id] || '' : '';
+    const r2Number =
+      isIHGForm && room2Enabled && roomField ? room2HeaderValues[roomField.id] || '' : '';
+    const displayRoomNumber = r2Number ? `${r1Number} / ${r2Number}` : r1Number;
+
     return {
-      id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id: editingSubmission?.id || `sub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       form_id: form.id,
       form_title: form.title,
       form_snapshot: form,
       header_values: headerValues,
-      answers,
+      answers: combinedAnswers,
       general_notes: generalNotes,
-      room_number: roomField ? headerValues[roomField.id] || '' : '',
+      room_number: displayRoomNumber,
       inspection_date: dateField ? headerValues[dateField.id] || '' : '',
       completed_by: completedByField ? headerValues[completedByField.id] || '' : '',
-      submitted_at: new Date().toISOString(),
+      submitted_at: editingSubmission?.submitted_at || new Date().toISOString(),
     };
   };
 
@@ -328,6 +496,14 @@ export default function FormFiller({
     if (foundDraft.headerValues) setHeaderValues(foundDraft.headerValues);
     if (foundDraft.answers) setAnswers(foundDraft.answers);
     if (foundDraft.generalNotes !== undefined) setGeneralNotes(foundDraft.generalNotes);
+    if (foundDraft.room2) {
+      setRoom2Enabled(Boolean(foundDraft.room2.enabled));
+      if (foundDraft.room2.header_values) setRoom2HeaderValues(foundDraft.room2.header_values);
+      if (foundDraft.room2.answers) setRoom2Answers(foundDraft.room2.answers);
+      if (foundDraft.room2.general_notes !== undefined) {
+        setRoom2GeneralNotes(foundDraft.room2.general_notes);
+      }
+    }
     setDraftSavedAt(foundDraft.updatedAt || null);
     hasUnsavedRef.current = true;
     setHasUnsavedChanges(true);
@@ -343,6 +519,11 @@ export default function FormFiller({
     setHeaderValues(buildInitialHeaderValues(form));
     setAnswers({});
     setGeneralNotes('');
+    setRoom2Enabled(false);
+    setActiveRoomTab(1);
+    setRoom2HeaderValues(buildInitialHeaderValues(form));
+    setRoom2Answers({});
+    setRoom2GeneralNotes('');
     setLastSavedSubmission(null);
     setSavedNotice(false);
     setErrorMsg('');
@@ -399,7 +580,8 @@ export default function FormFiller({
 
     for (const field of form.header_fields || []) {
       if (field.required && !String(headerValues[field.id] || '').trim()) {
-        setErrorMsg(`Por favor completa el campo "${field.label}" antes de guardar.`);
+        setActiveRoomTab(1);
+        setErrorMsg(`Por favor completa el campo "${field.label}" en la Habitación 1 antes de guardar.`);
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
@@ -408,11 +590,11 @@ export default function FormFiller({
     setSaving(true);
     try {
       const submission = buildCurrentSubmission();
-      await onSaveSubmission(submission);
+      await onSaveSubmission(submission, isEditingExisting);
       setLastSavedSubmission(submission);
       hasUnsavedRef.current = false;
       setHasUnsavedChanges(false);
-      clearDraftStorage();
+      if (!isEditingExisting) clearDraftStorage();
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 3500);
     } finally {
@@ -425,7 +607,7 @@ export default function FormFiller({
     onOpenDownload(payload);
   };
 
-  const photosMap = answers.__photos || {};
+  const photosMap = currentAnswers.__photos || {};
 
   return (
     <div className="max-w-5xl mx-auto pb-16">
@@ -437,11 +619,17 @@ export default function FormFiller({
           className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:border-slate-300 shadow-sm transition-all"
         >
           <ArrowLeft className="w-4 h-4" />
-          Volver a formularios
+          {isEditingExisting ? 'Volver al historial' : 'Volver a formularios'}
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
-          {draftSavedAt && hasUnsavedChanges && (
+          {isEditingExisting && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200">
+              Editando registro guardado
+            </span>
+          )}
+
+          {!isEditingExisting && draftSavedAt && hasUnsavedChanges && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-orange-700 bg-orange-50 border border-orange-200">
               <FileClock className="w-3.5 h-3.5" />
               Borrador guardado{' '}
@@ -452,14 +640,16 @@ export default function FormFiller({
             </span>
           )}
 
-          <button
-            type="button"
-            onClick={() => setResetModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-rose-600 bg-white border border-slate-200 hover:border-rose-200 transition-all"
-          >
-            <RotateCcw className="w-4 h-4" />
-            Limpiar
-          </button>
+          {!isEditingExisting && (
+            <button
+              type="button"
+              onClick={() => setResetModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-rose-600 bg-white border border-slate-200 hover:border-rose-200 transition-all"
+            >
+              <RotateCcw className="w-4 h-4" />
+              Limpiar
+            </button>
+          )}
 
           <button
             type="button"
@@ -498,7 +688,9 @@ export default function FormFiller({
             {/* Indicador de progreso */}
             <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4 min-w-[200px] shrink-0">
               <div className="flex items-center justify-between text-xs font-semibold text-orange-100 mb-2">
-                <span>Progreso de verificación</span>
+                <span>
+                  Progreso {isIHGForm && room2Enabled ? `(Hab. ${activeRoomTab})` : 'de verificación'}
+                </span>
                 <span className="text-white font-bold">{progressPercent}%</span>
               </div>
               <div className="w-full h-2 bg-slate-900/50 rounded-full overflow-hidden">
@@ -514,6 +706,64 @@ export default function FormFiller({
           </div>
         </div>
 
+        {/* Selector de 2da Habitación Opcional (solo para IHG) */}
+        {isIHGForm && (
+          <div className="px-6 sm:px-10 py-3.5 bg-slate-100/90 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
+            <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setActiveRoomTab(1)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  activeRoomTab === 1
+                    ? 'bg-slate-900 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <DoorOpen className="w-3.5 h-3.5" />
+                Habitación 1 {headerValues.room_number ? `(${headerValues.room_number})` : ''}
+              </button>
+
+              {room2Enabled && (
+                <button
+                  type="button"
+                  onClick={() => setActiveRoomTab(2)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    activeRoomTab === 2
+                      ? 'bg-[#D9531E] text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <DoorOpen className="w-3.5 h-3.5" />
+                  Habitación 2{' '}
+                  {room2HeaderValues.room_number ? `(${room2HeaderValues.room_number})` : '(Opcional)'}
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleToggleRoom2}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                room2Enabled
+                  ? 'bg-white text-rose-600 border-rose-200 hover:bg-rose-50'
+                  : 'bg-white text-[#D9531E] border-orange-200 hover:bg-orange-50'
+              }`}
+            >
+              {room2Enabled ? (
+                <>
+                  <X className="w-3.5 h-3.5" />
+                  Quitar 2.ª habitación
+                </>
+              ) : (
+                <>
+                  <Plus className="w-3.5 h-3.5" />
+                  Agregar 2.ª habitación (opcional)
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
         {/* Alerta de validación */}
         {errorMsg && (
           <div className="mx-6 sm:mx-10 mt-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">
@@ -527,22 +777,24 @@ export default function FormFiller({
             {(form.header_fields || []).map((field) => {
               const isFullWidth = field.type === 'room_selector';
               return (
-                <div key={field.id} className={isFullWidth ? 'md:col-span-2' : ''}>
+                <div key={`${activeRoomTab}-${field.id}`} className={isFullWidth ? 'md:col-span-2' : ''}>
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
                     {field.label}
-                    {field.required && <span className="text-[#D9531E] ml-1">*</span>}
+                    {field.required && activeRoomTab === 1 && (
+                      <span className="text-[#D9531E] ml-1">*</span>
+                    )}
                   </label>
 
                   {field.type === 'room_selector' && (
                     <RoomSelector
-                      value={headerValues[field.id] || ''}
+                      value={currentHeaderValues[field.id] || ''}
                       onChange={(val) => updateHeaderValue(field.id, val)}
                     />
                   )}
 
                   {field.type === 'date' && (
                     <DatePickerField
-                      value={headerValues[field.id] || ''}
+                      value={currentHeaderValues[field.id] || ''}
                       onChange={(val) => updateHeaderValue(field.id, val)}
                       placeholder={field.placeholder}
                     />
@@ -553,7 +805,7 @@ export default function FormFiller({
                       <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="text"
-                        value={headerValues[field.id] || ''}
+                        value={currentHeaderValues[field.id] || ''}
                         onChange={(e) => updateHeaderValue(field.id, e.target.value)}
                         placeholder={field.placeholder || `Ingresa ${field.label.toLowerCase()}`}
                         className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 font-medium placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all"
@@ -563,7 +815,7 @@ export default function FormFiller({
 
                   {field.type === 'select' && (
                     <select
-                      value={headerValues[field.id] || ''}
+                      value={currentHeaderValues[field.id] || ''}
                       onChange={(e) => updateHeaderValue(field.id, e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 font-medium focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                     >
@@ -597,7 +849,7 @@ export default function FormFiller({
             );
             const allChecked =
               checkableItems.length > 0 &&
-              checkableItems.every((i) => answers[i.id]?.checked);
+              checkableItems.every((i) => currentAnswers[i.id]?.checked);
 
             return (
               <section
@@ -628,7 +880,7 @@ export default function FormFiller({
                 {/* Lista de ítems */}
                 <div className="divide-y divide-slate-100">
                   {(section.items || []).map((item) => {
-                    const ans = answers[item.id];
+                    const ans = currentAnswers[item.id];
                     const itemPhotos = photosMap[item.id] || [];
                     const isUploadingThis = uploadingItemId === item.id;
 
@@ -827,32 +1079,38 @@ export default function FormFiller({
                           </div>
                         )}
 
-                        {/* Barra de evidencia fotográfica (Tomar foto / Adjuntar) */}
+                        {/* Barra de evidencia fotográfica (sin salto de scroll en móvil/tablet) */}
                         <div className="flex flex-wrap items-center gap-2 pt-1 no-print">
-                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer transition-all">
+                          <label className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer transition-all overflow-hidden">
                             <Camera className="w-3.5 h-3.5" />
                             <span>Tomar foto</span>
                             <input
                               type="file"
                               accept="image/*"
                               capture="environment"
-                              className="hidden"
+                              tabIndex={-1}
+                              className="sr-only"
+                              onClick={(e) => e.currentTarget.blur()}
                               onChange={(e) => {
+                                e.currentTarget.blur();
                                 handleAddPhotos(item.id, e.target.files);
                                 e.target.value = '';
                               }}
                             />
                           </label>
 
-                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer transition-all">
+                          <label className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer transition-all overflow-hidden">
                             <ImagePlus className="w-3.5 h-3.5" />
                             <span>Adjuntar fotos</span>
                             <input
                               type="file"
                               accept="image/*"
                               multiple
-                              className="hidden"
+                              tabIndex={-1}
+                              className="sr-only"
+                              onClick={(e) => e.currentTarget.blur()}
                               onChange={(e) => {
+                                e.currentTarget.blur();
                                 handleAddPhotos(item.id, e.target.files);
                                 e.target.value = '';
                               }}
@@ -920,7 +1178,7 @@ export default function FormFiller({
               </label>
               <textarea
                 rows={3}
-                value={generalNotes}
+                value={currentGeneralNotes}
                 onInput={autoResizeTextarea}
                 onChange={(e) => updateGeneralNotes(e.target.value)}
                 placeholder="Describe cualquier incidente encontrado y cómo fue resuelto..."
@@ -948,7 +1206,9 @@ export default function FormFiller({
             {savedNotice ? (
               <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
                 <CheckCircle2 className="w-4 h-4" />
-                Formulario guardado en la base de datos
+                {isEditingExisting
+                  ? 'Registro actualizado en la base de datos'
+                  : 'Formulario guardado en la base de datos'}
               </span>
             ) : (
               <span className="text-slate-500">
@@ -973,7 +1233,7 @@ export default function FormFiller({
               className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-bold shadow-lg shadow-indigo-600/25 transition-all"
             >
               <Save className="w-4 h-4" />
-              {saving ? 'Guardando...' : 'Guardar'}
+              {saving ? 'Guardando...' : isEditingExisting ? 'Guardar cambios' : 'Guardar'}
             </button>
           </div>
         </div>
@@ -1072,17 +1332,21 @@ export default function FormFiller({
                 Tienes cambios sin guardar
               </h3>
               <p className="text-sm text-slate-600 mt-1.5">
-                Si sales ahora sin guardar en la base de datos, puedes mantener tus avances como borrador para continuar después o descartarlos por completo.
+                {isEditingExisting
+                  ? 'Si sales ahora se perderán las modificaciones que realizaste a este registro.'
+                  : 'Si sales ahora sin guardar en la base de datos, puedes mantener tus avances como borrador para continuar después o descartarlos por completo.'}
               </p>
             </div>
             <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={handleSaveDraftAndExit}
-                className="w-full py-2.5 px-4 rounded-xl text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-all"
-              >
-                Guardar borrador y salir
-              </button>
+              {!isEditingExisting && (
+                <button
+                  type="button"
+                  onClick={handleSaveDraftAndExit}
+                  className="w-full py-2.5 px-4 rounded-xl text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-all"
+                >
+                  Guardar borrador y salir
+                </button>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"

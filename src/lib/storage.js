@@ -41,7 +41,6 @@ export async function getForms() {
       return { data, error: null };
     }
 
-    // Si la tabla está vacía, retornamos el formulario IHG por defecto (se guardará en Supabase cuando el admin edite o guarde)
     writeLocal(FORMS_KEY, [DEFAULT_IHG_FORM]);
     return { data: [DEFAULT_IHG_FORM], error: null };
   }
@@ -120,7 +119,7 @@ export async function getSubmissions() {
   return { data: readLocal(SUBMISSIONS_KEY, []), error: null };
 }
 
-export async function saveSubmission(submission) {
+export async function saveSubmission(submission, isUpdate = false) {
   const payload = {
     ...submission,
     submitted_at: submission.submitted_at || new Date().toISOString(),
@@ -128,7 +127,11 @@ export async function saveSubmission(submission) {
 
   let dbError = null;
   if (isSupabaseConfigured) {
-    const { error } = await supabase.from('submissions').insert(payload);
+    const query = isUpdate
+      ? supabase.from('submissions').update(payload).eq('id', payload.id)
+      : supabase.from('submissions').insert(payload);
+
+    const { error } = await query;
     if (error) {
       console.error('Error guardando respuesta en Supabase:', error.message);
       dbError = error.message;
@@ -136,7 +139,11 @@ export async function saveSubmission(submission) {
   }
 
   const current = readLocal(SUBMISSIONS_KEY, []);
-  const updated = [payload, ...current];
+  const exists = current.some((s) => s.id === payload.id);
+  const updated = exists
+    ? current.map((s) => (s.id === payload.id ? payload : s))
+    : [payload, ...current];
+
   writeLocal(SUBMISSIONS_KEY, updated);
   return { data: payload, error: dbError };
 }

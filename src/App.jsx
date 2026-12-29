@@ -28,13 +28,13 @@ export default function App() {
   const [forms, setForms] = useState([]);
   const [submissions, setSubmissions] = useState([]);
   const [activeForm, setActiveForm] = useState(null);
+  const [editingSubmission, setEditingSubmission] = useState(null);
   const [downloadSubmission, setDownloadSubmission] = useState(null);
   const [loading, setLoading] = useState(true);
   const [syncError, setSyncError] = useState('');
   const [adminUser, setAdminUser] = useState(null);
-  const [pendingNav, setPendingNav] = useState(null); // 'home' | 'admin' | null
+  const [pendingNav, setPendingNav] = useState(null);
 
-  // Soporte para botón de instalación PWA
   const [installPrompt, setInstallPrompt] = useState(null);
 
   useEffect(() => {
@@ -46,7 +46,6 @@ export default function App() {
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
-  // Escuchar sesión de Supabase Auth
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
 
@@ -89,6 +88,7 @@ export default function App() {
       await supabase.auth.signOut();
     }
     setAdminUser(null);
+    setEditingSubmission(null);
     setView('home');
   };
 
@@ -107,8 +107,8 @@ export default function App() {
     setForms(refreshed.data);
   };
 
-  const handleSaveSubmission = async (submission) => {
-    const res = await saveSubmission(submission);
+  const handleSaveSubmission = async (submission, isUpdate = false) => {
+    const res = await saveSubmission(submission, isUpdate);
     if (res.error) setSyncError(`Error al guardar respuesta en la base de datos: ${res.error}`);
     else setSyncError('');
     const refreshed = await getSubmissions();
@@ -123,7 +123,17 @@ export default function App() {
   };
 
   const openFormToFill = (form) => {
+    setEditingSubmission(null);
     setActiveForm(form);
+    setView('fill');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openSubmissionToEdit = (submission) => {
+    const matchingTemplate =
+      forms.find((f) => f.id === submission.form_id) || submission.form_snapshot;
+    setEditingSubmission(submission);
+    setActiveForm(matchingTemplate);
     setView('fill');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -132,6 +142,7 @@ export default function App() {
     if (view === 'fill' && activeForm) {
       setPendingNav(targetView);
     } else {
+      setEditingSubmission(null);
       setView(targetView);
     }
   };
@@ -211,7 +222,7 @@ export default function App() {
                 type="button"
                 onClick={() => requestViewChange('home')}
                 className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all ${
-                  view === 'home' || view === 'fill'
+                  view === 'home' || (view === 'fill' && !editingSubmission)
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
@@ -222,7 +233,7 @@ export default function App() {
                 type="button"
                 onClick={() => requestViewChange('admin')}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all ${
-                  view === 'admin'
+                  view === 'admin' || (view === 'fill' && Boolean(editingSubmission))
                     ? 'bg-white text-indigo-700 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
@@ -344,14 +355,21 @@ export default function App() {
           </div>
         ) : view === 'fill' && activeForm ? (
           <FormFiller
+            key={editingSubmission ? `edit-${editingSubmission.id}` : `new-${activeForm.id}`}
             form={activeForm}
-            onBack={() => setView('home')}
+            editingSubmission={editingSubmission}
+            onBack={() => {
+              const wasEditing = Boolean(editingSubmission);
+              setEditingSubmission(null);
+              setView(wasEditing ? 'admin' : 'home');
+            }}
             onSaveSubmission={handleSaveSubmission}
             onOpenDownload={(sub) => setDownloadSubmission(sub)}
             pendingNav={pendingNav}
             onCompleteNav={() => {
               const target = pendingNav || 'home';
               setPendingNav(null);
+              setEditingSubmission(null);
               setView(target);
             }}
             onCancelNav={() => setPendingNav(null)}
@@ -365,6 +383,7 @@ export default function App() {
             onSaveForm={handleSaveForm}
             onDeleteForm={handleDeleteForm}
             onDeleteSubmission={handleDeleteSubmission}
+            onEditSubmission={openSubmissionToEdit}
             onOpenDownload={(sub) => setDownloadSubmission(sub)}
           />
         ) : (

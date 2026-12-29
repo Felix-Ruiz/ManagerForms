@@ -18,6 +18,7 @@ import {
   DoorOpen,
   LogOut,
   DatabaseBackup,
+  Pencil,
 } from 'lucide-react';
 import { downloadFullBackupJSON } from '../lib/storage';
 
@@ -48,6 +49,7 @@ export default function AdminPanel({
   onSaveForm,
   onDeleteForm,
   onDeleteSubmission,
+  onEditSubmission,
   onOpenDownload,
 }) {
   const [activeTab, setActiveTab] = useState('editor'); // 'editor' | 'history'
@@ -783,6 +785,14 @@ export default function AdminPanel({
                     </button>
                     <button
                       type="button"
+                      onClick={() => onEditSubmission(sub)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 hover:bg-amber-100 transition-all"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      Editar
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => onOpenDownload(sub)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-all"
                     >
@@ -886,6 +896,18 @@ export default function AdminPanel({
             </div>
 
             <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const subToEdit = previewSubmission;
+                  setPreviewSubmission(null);
+                  onEditSubmission(subToEdit);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold"
+              >
+                <Pencil className="w-4 h-4" />
+                Editar registro
+              </button>
               <button
                 type="button"
                 onClick={() => onOpenDownload(previewSubmission)}
